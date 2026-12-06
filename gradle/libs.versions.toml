@@ -1,6 +1,6 @@
 [versions]
 agp = "9.4.1"
-googleGenai = "1.79.0"
+googleGenai = "2.7.0"
 hilt = "2.60.1"
 androidxHilt = "1.4.0"
 kotlin = "2.4.21"
