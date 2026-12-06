@@ -40,7 +40,9 @@ android {
     val releaseSigningConfigured = configuredSigningProperties.size == signingProperties.size
 
     namespace = "com.andreacovelli.whispertranscriber"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.andreacovelli.whispertranscriber"
