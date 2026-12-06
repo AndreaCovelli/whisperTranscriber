@@ -277,9 +277,9 @@ dependencies {
         // google-genai pulls in guava 33.4.0, which has advisory GHSA-xxph-c9ww-hj94.
         implementation("com.google.guava:guava:33.7.2-jre")
         // AGP's lint tool brings older build-only transitives; keep them on patched releases.
-        "androidLintTool"("org.bouncycastle:bcpkix-jdk18on:1.86")
-        "androidLintTool"("org.bouncycastle:bcprov-jdk18on:1.86")
-        "androidLintTool"("org.apache.commons:commons-lang3:3.21.0")
+        "androidLintTool"("org.bouncycastle:bcpkix-jdk18on:1.87")
+        "androidLintTool"("org.bouncycastle:bcprov-jdk18on:1.87")
+        "androidLintTool"("org.apache.commons:commons-lang3:3.22.0")
         "androidLintTool"("org.apache.httpcomponents:httpclient:4.5.14")
     }
 }
