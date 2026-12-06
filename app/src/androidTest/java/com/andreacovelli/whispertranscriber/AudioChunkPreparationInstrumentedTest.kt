@@ -52,7 +52,7 @@ class AudioChunkPreparationInstrumentedTest {
             part?.tempFileToClean?.let(preparer::deleteTemporaryFile)
             source.delete()
         }
-        assertFalse(part?.tempFileToClean?.exists() ?: false)
+        assertFalse(part.tempFileToClean?.exists() ?: false)
     }
 
     @Test
