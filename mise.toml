@@ -2,4 +2,4 @@
 lockfile = true
 
 [tools]
-"github:kjanat/actionlint" = "1.17.0"
+"github:kjanat/actionlint" = "v1.17.1"
