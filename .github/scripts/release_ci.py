@@ -82,12 +82,26 @@ def tree(get, repository, commit):
     return get(f"repos/{repository}/commits/{commit}")["commit"]["tree"]["sha"]
 
 
-def pull_request_checks(get, repository, commit):
-    """Checks that passed on the head of the pull request merged as this commit.
+def tested_merge(jobs, number):
+    """The merge commit that Validate recorded in a step name for tree-validated."""
+    marker = re.compile(rf"Validate PR #{number} at ([0-9a-f]{{40}})")
+    for job in jobs:
+        if job["name"] != "Validate" or job["conclusion"] != "success":
+            continue
+        for step in job["steps"]:
+            match = marker.fullmatch(step["name"])
+            if match and step["conclusion"] == "success":
+                return match[1]
+    return None
 
-    A push to main whose tree a pull request head already validated skips the
-    suites that ran there, so main's run alone would make every release repeat
-    them. Equal trees mean the same files were tested.
+
+def pull_request_checks(get, repository, commit):
+    """Checks that passed on the pull request merged as this commit.
+
+    A push to main whose tree a pull request already validated skips the suites
+    that ran there, so main's run alone would make every release repeat them.
+    Pull request runs test a temporary merge commit, not the head: equal trees
+    of that merge and this commit mean the same files were tested.
     """
     prefix = f"repos/{repository}/actions"
     commit_tree = tree(get, repository, commit)
@@ -97,7 +111,6 @@ def pull_request_checks(get, repository, commit):
             pull.get("merged_at") is None
             or pull["base"]["ref"] != "main"
             or not re.fullmatch(r"[0-9a-f]{40}", head)
-            or tree(get, repository, head) != commit_tree
         ):
             continue
         query = urlencode({"head_sha": head, "event": "pull_request"})
@@ -119,13 +132,16 @@ def pull_request_checks(get, repository, commit):
         jobs = list(
             records(get, f"{prefix}/runs/{run['id']}/jobs?filter=latest", "jobs")
         )
+        merge = tested_merge(jobs, pull["number"])
+        if merge is None or tree(get, repository, merge) != commit_tree:
+            continue
         try:
             completed = reusable_checks(jobs)
         except RuntimeError:
             continue
         print(
             f"Reusing {', '.join(sorted(completed)) or 'no checks'} from "
-            f"{run['html_url']}, the pull request head with the same tree"
+            f"{run['html_url']}, which tested a merge with the same tree"
         )
         return completed
     return set()

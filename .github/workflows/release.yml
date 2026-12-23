@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-      # Finds the pull request whose head validated the tagged tree.
+      # Finds the pull request whose run validated the tagged tree.
       pull-requests: read
     outputs:
       required: ${{ steps.ci.outputs.required }}
@@ -52,7 +52,7 @@ jobs:
       skip-jobs: ${{ needs.ci-status.outputs.skip-jobs }}
       instrumentation-suites: ${{ needs.ci-status.outputs.instrumentation-suites }}
     permissions:
-      checks: read
+      actions: read
       contents: read
       pull-requests: read
 
@@ -143,7 +143,7 @@ jobs:
           test -n "$APKSIGNER"
           CERTIFICATE=$("$APKSIGNER" verify --print-certs "$APK")
           echo "$CERTIFICATE"
-          if echo "$CERTIFICATE" | grep -qi "CN=Android Debug"; then
+          if grep -qi "CN=Android Debug" <<< "$CERTIFICATE"; then
             echo "Refusing to publish an APK signed with the Android debug certificate."
             exit 1
           fi

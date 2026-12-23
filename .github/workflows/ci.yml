@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      checks: read
+      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -126,13 +126,14 @@ jobs:
               - "settings.gradle.kts"
             workflows:
               - ".github/**"
+              - "mise.toml"
+              - "mise.lock"
 
       # A push that a pull request already validated needs no second emulator run, but the
       # debug leg still seeds the managed-device snapshot cache, which only main can save.
       - name: Look for an earlier validation
         id: earlier
-        if: ${{ github.event_name == 'push' && !inputs.force && !github.event.forced }}
-        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@8aafc69756399d1cc08b1ddbf79d19af74378eca # v1.1.2
+        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@4a914589c54bf207bd49d28d18ae41bd710398a5 # v2.0.1
 
       - name: Select jobs to run
         id: select
@@ -154,7 +155,6 @@ jobs:
           if [ "$SCHEDULED" = "true" ]; then
             SBOM=true
           fi
-          VALIDATED=${VALIDATED:-false}
           SUITES='[]'
           if [ "$INSTRUMENTATION" = "true" ]; then
             if [ -n "$REQUESTED_SUITES" ]; then
@@ -181,13 +181,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
       - name: Lint workflows
-        uses: kjanat/actionlint@220b76cfa568e00ed8b3c476898f849a722b88e2 # v1.17.1
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@4a914589c54bf207bd49d28d18ae41bd710398a5 # v2.0.1
+        with:
+          validated: ${{ needs.changes.outputs.validated }}
+          task: check:actions
 
   quality-build:
     name: Quality & Build
@@ -524,7 +522,11 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
-      - name: Require every applicable verification job
+      # tree-validated finds the tested merge commit through this step name.
+      - name: >-
+          ${{ github.event_name == 'pull_request' &&
+              format('Validate PR #{0} at {1}', github.event.number, github.sha) ||
+              'Require every applicable verification job' }}
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}

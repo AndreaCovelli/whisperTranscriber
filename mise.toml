@@ -3,3 +3,7 @@ lockfile = true
 
 [tools]
 "github:kjanat/actionlint" = "v1.17.1"
+
+[tasks."check:actions"]
+description = "Lint GitHub Actions workflows"
+run = "actionlint"
