@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-      # Finds the pull request whose head validated the tagged tree.
+      # Finds the pull request whose run validated the tagged tree.
       pull-requests: read
     outputs:
       required: ${{ steps.ci.outputs.required }}
@@ -52,7 +52,7 @@ jobs:
       skip-jobs: ${{ needs.ci-status.outputs.skip-jobs }}
       instrumentation-suites: ${{ needs.ci-status.outputs.instrumentation-suites }}
     permissions:
-      checks: read
+      actions: read
       contents: read
       pull-requests: read
 

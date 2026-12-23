@@ -74,6 +74,11 @@ def successful_jobs():
 
 
 HEAD = "b" * 40
+MERGE = "c" * 40
+
+
+def pull_request_jobs():
+    return [*successful_jobs(), job("Validate", f"Validate PR #7 at {MERGE}")]
 
 
 def pull_request_run(**overrides):
@@ -89,6 +94,7 @@ def pull_request_run(**overrides):
 
 def merged_pull(**overrides):
     return {
+        "number": 7,
         "merged_at": "2026-11-10T00:00:00Z",
         "base": {"ref": "main"},
         "head": {"sha": HEAD},
@@ -102,8 +108,8 @@ class FakeGitHub:
         self.jobs = successful_jobs() if jobs is None else jobs
         self.pulls = [] if pulls is None else pulls
         self.pr_runs = [pull_request_run()] if pr_runs is None else pr_runs
-        self.pr_jobs = successful_jobs() if pr_jobs is None else pr_jobs
-        self.trees = {COMMIT: "tree", HEAD: "tree"}
+        self.pr_jobs = pull_request_jobs() if pr_jobs is None else pr_jobs
+        self.trees = {COMMIT: "tree", HEAD: "head", MERGE: "tree"}
         self.on_jobs = lambda: None
 
     def __call__(self, path):
@@ -280,7 +286,7 @@ class ReleaseCiTest(unittest.TestCase):
         jobs[-1] = job("Security", "Scan new commits for secrets")
         return jobs
 
-    def test_validated_push_reuses_the_pull_request_head_with_the_same_tree(self):
+    def test_validated_push_reuses_the_pull_request_that_tested_the_same_tree(self):
         api = FakeGitHub(jobs=self.validated_push_jobs(), pulls=[merged_pull()])
 
         result = self.plan(api)
@@ -290,7 +296,7 @@ class ReleaseCiTest(unittest.TestCase):
     def test_pull_request_suites_that_did_not_run_are_still_verified(self):
         pr_jobs = [
             entry
-            for entry in successful_jobs()
+            for entry in pull_request_jobs()
             if entry["name"] != "Instrumentation (minifiedSmoke)"
         ]
         api = FakeGitHub(
@@ -305,9 +311,15 @@ class ReleaseCiTest(unittest.TestCase):
         )
         self.assertEqual(json.loads(result["skip-jobs"]), ["quality-build", "security"])
 
-    def test_pull_request_head_cannot_authorize_a_different_or_unmerged_tree(self):
+    def test_pull_request_cannot_authorize_a_different_or_unmerged_tree(self):
         for case, change in (
-            ("different tree", lambda api: api.trees.update({HEAD: "other"})),
+            ("different tree", lambda api: api.trees.update({MERGE: "other"})),
+            ("other pull request", lambda api: api.pulls[0].update(number=8)),
+            ("no recorded merge", lambda api: api.pr_jobs.pop()),
+            (
+                "failed gate",
+                lambda api: api.pr_jobs[-1].update(conclusion="failure"),
+            ),
             ("unmerged", lambda api: api.pulls[0].update(merged_at=None)),
             ("other base", lambda api: api.pulls[0].update(base={"ref": "dev"})),
             ("failed run", lambda api: api.pr_runs[0].update(conclusion="failure")),
