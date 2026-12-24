@@ -48,7 +48,8 @@ jobs:
       android: ${{ steps.select.outputs.android }}
       instrumentation: ${{ steps.select.outputs.instrumentation }}
       suites: ${{ steps.select.outputs.suites }}
-      validated: ${{ steps.select.outputs.validated }}
+      validated: ${{ steps.earlier.outputs.reused }}
+      evidence: ${{ steps.earlier.outputs.evidence }}
       sbom: ${{ steps.select.outputs.sbom }}
       workflows: ${{ steps.select.outputs.workflows }}
     steps:
@@ -133,7 +134,12 @@ jobs:
       # debug leg still seeds the managed-device snapshot cache, which only main can save.
       - name: Look for an earlier validation
         id: earlier
-        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@4a914589c54bf207bd49d28d18ae41bd710398a5 # v2.0.1
+        uses: AndreaCovelli/repo-baseline/.github/actions/decide@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
+        with:
+          # Validate records the pass of a whole pull request run under these names, and
+          # release_ci.py looks it up too.
+          evidence-key: validate
+          task: ci
 
       - name: Select jobs to run
         id: select
@@ -145,7 +151,7 @@ jobs:
           MINIFIED: ${{ steps.changes.outputs.minified }}
           SBOM: ${{ steps.changes.outputs.sbom }}
           WORKFLOWS: ${{ steps.changes.outputs.workflows }}
-          VALIDATED: ${{ steps.earlier.outputs.validated }}
+          VALIDATED: ${{ steps.earlier.outputs.reused }}
           # Set only when a release asks for specific suites.
           REQUESTED_SUITES: ${{ inputs.instrumentation-suites }}
         run: |
@@ -169,7 +175,6 @@ jobs:
             echo "android=${ANDROID:-false}"
             echo "instrumentation=${INSTRUMENTATION:-false}"
             echo "suites=$SUITES"
-            echo "validated=$VALIDATED"
             echo "sbom=${SBOM:-false}"
             echo "workflows=${WORKFLOWS:-false}"
           } >> "$GITHUB_OUTPUT"
@@ -180,11 +185,13 @@ jobs:
     if: ${{ needs.changes.outputs.workflows == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Lint workflows
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@4a914589c54bf207bd49d28d18ae41bd710398a5 # v2.0.1
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
         with:
-          validated: ${{ needs.changes.outputs.validated }}
           task: check:actions
 
   quality-build:
@@ -522,11 +529,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
-      # tree-validated finds the tested merge commit through this step name.
-      - name: >-
-          ${{ github.event_name == 'pull_request' &&
-              format('Validate PR #{0} at {1}', github.event.number, github.sha) ||
-              'Require every applicable verification job' }}
+      - name: Require every applicable verification job
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}
@@ -544,3 +547,20 @@ jobs:
           for result in "$WORKFLOW_LINT_RESULT" "$QUALITY_BUILD_RESULT" "$INSTRUMENTATION_RESULT"; do
             test "$result" = "success" || test "$result" = "skipped"
           done
+
+      # The push that merges these files and release_ci.py look this artifact up. Losing it
+      # only costs a rerun, so a failed upload must not fail the job.
+      - name: Write down the pass
+        if: github.event_name == 'pull_request' && needs.changes.outputs.evidence != ''
+        env:
+          EVIDENCE: ${{ needs.changes.outputs.evidence }}
+        run: echo "$EVIDENCE" > "$RUNNER_TEMP/validated"
+
+      - name: Record the pass
+        if: github.event_name == 'pull_request' && needs.changes.outputs.evidence != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.changes.outputs.evidence }}
+          path: ${{ runner.temp }}/validated
+          overwrite: true

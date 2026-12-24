@@ -74,11 +74,15 @@ def successful_jobs():
 
 
 HEAD = "b" * 40
-MERGE = "c" * 40
+TREE = "c" * 40
 
 
 def pull_request_jobs():
-    return [*successful_jobs(), job("Validate", f"Validate PR #7 at {MERGE}")]
+    return [*successful_jobs(), job("Validate")]
+
+
+def recorded_pass(tree):
+    return {"name": f"validated-validate-ci-0123456789ab-{tree}"}
 
 
 def pull_request_run(**overrides):
@@ -109,7 +113,7 @@ class FakeGitHub:
         self.pulls = [] if pulls is None else pulls
         self.pr_runs = [pull_request_run()] if pr_runs is None else pr_runs
         self.pr_jobs = pull_request_jobs() if pr_jobs is None else pr_jobs
-        self.trees = {COMMIT: "tree", HEAD: "head", MERGE: "tree"}
+        self.pr_artifacts = [{"name": "release-runtime-sbom"}, recorded_pass(TREE)]
         self.on_jobs = lambda: None
 
     def __call__(self, path):
@@ -124,9 +128,11 @@ class FakeGitHub:
             return {"workflow_runs": deepcopy(self.runs)}
         if path.endswith(f"/commits/{COMMIT}/pulls"):
             return deepcopy(self.pulls)
-        for sha, tree_sha in self.trees.items():
-            if path.endswith(f"/commits/{sha}"):
-                return {"commit": {"tree": {"sha": tree_sha}}}
+        if path.endswith(f"/commits/{COMMIT}"):
+            return {"commit": {"tree": {"sha": TREE}}}
+        if "/artifacts?" in path:
+            assert any(f"/runs/{run['id']}/artifacts?" in path for run in self.pr_runs)
+            return {"artifacts": deepcopy(self.pr_artifacts)}
         if "/jobs?" in path:
             assert query["filter"] == ["latest"]
             pr_ids = {f"/runs/{run['id']}/jobs?" for run in self.pr_runs}
@@ -313,13 +319,11 @@ class ReleaseCiTest(unittest.TestCase):
 
     def test_pull_request_cannot_authorize_a_different_or_unmerged_tree(self):
         for case, change in (
-            ("different tree", lambda api: api.trees.update({MERGE: "other"})),
-            ("other pull request", lambda api: api.pulls[0].update(number=8)),
-            ("no recorded merge", lambda api: api.pr_jobs.pop()),
             (
-                "failed gate",
-                lambda api: api.pr_jobs[-1].update(conclusion="failure"),
+                "different tree",
+                lambda api: api.pr_artifacts.__setitem__(1, recorded_pass("d" * 40)),
             ),
+            ("no recorded pass", lambda api: api.pr_artifacts.pop()),
             ("unmerged", lambda api: api.pulls[0].update(merged_at=None)),
             ("other base", lambda api: api.pulls[0].update(base={"ref": "dev"})),
             ("failed run", lambda api: api.pr_runs[0].update(conclusion="failure")),
@@ -476,7 +480,9 @@ class ReleaseCiTest(unittest.TestCase):
     def ci_gate(self, **results):
         workflow = (Path(__file__).parent.parent / "workflows" / "ci.yml").read_text()
         gate = workflow.split("\n  validate:\n", 1)[1]
-        script = textwrap.dedent(gate.split("        run: |\n", 1)[1])
+        script = textwrap.dedent(
+            gate.split("        run: |\n", 1)[1].split("\n\n", 1)[0]
+        )
         environment = {
             "CHANGES_RESULT": "success",
             "WORKFLOW_LINT_RESULT": "success",
