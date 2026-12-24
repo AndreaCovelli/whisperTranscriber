@@ -82,17 +82,13 @@ def tree(get, repository, commit):
     return get(f"repos/{repository}/commits/{commit}")["commit"]["tree"]["sha"]
 
 
-def tested_merge(jobs, number):
-    """The merge commit that Validate recorded in a step name for tree-validated."""
-    marker = re.compile(rf"Validate PR #{number} at ([0-9a-f]{{40}})")
-    for job in jobs:
-        if job["name"] != "Validate" or job["conclusion"] != "success":
-            continue
-        for step in job["steps"]:
-            match = marker.fullmatch(step["name"])
-            if match and step["conclusion"] == "success":
-                return match[1]
-    return None
+def tested_trees(artifacts):
+    """The git trees whose pass the Validate job of ci.yml recorded as an artifact."""
+    # repo-baseline's decide action builds this name from the evidence key, the task
+    # and a hash of both.
+    evidence = re.compile(r"validated-validate-ci-[0-9a-f]{12}-([0-9a-f]{40})")
+    matches = (evidence.fullmatch(artifact["name"]) for artifact in artifacts)
+    return {match[1] for match in matches if match}
 
 
 def pull_request_checks(get, repository, commit):
@@ -100,8 +96,8 @@ def pull_request_checks(get, repository, commit):
 
     A push to main whose tree a pull request already validated skips the suites
     that ran there, so main's run alone would make every release repeat them.
-    Pull request runs test a temporary merge commit, not the head: equal trees
-    of that merge and this commit mean the same files were tested.
+    Pull request runs test a temporary merge commit, not the head, and record its
+    tree: the same tree as this commit means the same files were tested.
     """
     prefix = f"repos/{repository}/actions"
     commit_tree = tree(get, repository, commit)
@@ -132,8 +128,8 @@ def pull_request_checks(get, repository, commit):
         jobs = list(
             records(get, f"{prefix}/runs/{run['id']}/jobs?filter=latest", "jobs")
         )
-        merge = tested_merge(jobs, pull["number"])
-        if merge is None or tree(get, repository, merge) != commit_tree:
+        artifacts = records(get, f"{prefix}/runs/{run['id']}/artifacts", "artifacts")
+        if commit_tree not in tested_trees(artifacts):
             continue
         try:
             completed = reusable_checks(jobs)
