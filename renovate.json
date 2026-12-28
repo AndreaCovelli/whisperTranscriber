@@ -20,9 +20,9 @@
   ],
   "packageRules": [
     {
-      "description": "Keep setup-java on the JDK that the Gradle daemon JVM criteria and Kotlin toolchain require",
-      "matchManagers": ["github-actions"],
-      "matchDepNames": ["java-jdk"],
+      "description": "Keep mise on the JDK major that the Gradle daemon JVM criteria and Kotlin toolchain require",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["java"],
       "matchUpdateTypes": ["major"],
       "enabled": false
     },

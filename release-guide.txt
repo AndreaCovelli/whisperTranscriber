@@ -68,14 +68,10 @@
    v1.0.0 or v1.1.0-rc.1. The workflow derives versionName from the tag without v
    and versionCode from the number of commits reachable from the tagged commit.
 
-   The tag commit must already be contained in main. The release workflow reuses
-   successful CI checks from a push to main for that exact commit. It does not wait
-   for CI: if that run is still queued or in progress, the release fails at once, so
-   wait for main CI to succeed before pushing the tag (or delete and re-push it). It
-   blocks publication if CI fails or is cancelled. If no run is found after one
-   minute, it runs the full CI suite;
-   otherwise it runs only the jobs or device suites whose required checks were
-   missing or skipped. A green aggregate gate alone is not sufficient evidence.
+   The tagged commit must have been pushed to main. The release waits up to 15 minutes for
+   CI on that commit and reuses its result, because a green run on main vouches for every
+   check. It stops if CI failed or never ran on that commit; re-run the release once CI is
+   green. It always repeats the dependency scan, since new advisories can appear at any time.
 
    The release still builds a fresh signed APK, requires all four signing secrets,
    and rejects unsigned or Android-debug-signed APKs.

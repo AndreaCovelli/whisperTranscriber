@@ -1,0 +1,89 @@
+name: Dependency Scan
+
+on:
+  # New advisories appear without any dependency file changing.
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan release dependencies
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the locked JDK
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.14
+          install_args: java
+          cache_save: false
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # Jobs without their own entry restore the newest one, so this small cache must not
+          # replace the one from Quality & Build.
+          cache-read-only: true
+          add-job-summary: on-failure
+
+      - name: Generate the release runtime SBOM
+        run: ./gradlew :app:cyclonedxDirectBom --console=plain
+
+      # Grype publishes one DB a day, so a daily key lets later runs skip the download.
+      # scan-action's cache-db input reuses one fixed key, which keeps the first DB forever.
+      - name: Select the Grype DB cache key
+        id: grype-key
+        run: echo "key=grype-db-v6-$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Grype DB
+        id: grype-db
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Grype skips update checks for 2 hours after last_update_check, so never restore it.
+          path: &grype-db |
+            ~/.cache/grype/db
+            !~/.cache/grype/db/*/last_update_check
+          key: ${{ steps.grype-key.outputs.key }}
+
+      # Scan the SBOM, which holds only releaseRuntimeClasspath, never the workspace.
+      - name: Report all known vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: app/build/reports/cyclonedx-release/bom.json
+          output-format: table
+          severity-cutoff: negligible
+          fail-build: false
+
+      - name: Save the Grype DB
+        if: github.ref == 'refs/heads/main' && steps.grype-db.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *grype-db
+          key: ${{ steps.grype-key.outputs.key }}
+
+      - name: Fail on high or critical vulnerabilities with a fix
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: app/build/reports/cyclonedx-release/bom.json
+          output-format: table
+          severity-cutoff: high
+          only-fixed: true
+
+      - name: Upload the SBOM
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-runtime-sbom
+          path: app/build/reports/cyclonedx-release/bom.json
+          if-no-files-found: error
+          retention-days: 14

@@ -27,7 +27,7 @@ Share one or more audio files from a file manager or audio player, pick them in 
 |--------------------------|--------------------------------------------------------|
 | **Minimum Android**      | 14 (API 34)                                            |
 | **Target / Compile SDK** | 36 / 37                                                |
-| **JDK**                  | 21 (resolved automatically via Gradle toolchain)       |
+| **JDK**                  | 21 (pinned in `mise.toml`)                             |
 | **API key**              | Microsoft Speech **or** Gemini (at least one required) |
 
 ---
@@ -55,7 +55,7 @@ macOS / Linux:
 ./gradlew assembleDebug
 ```
 
-Install JDK 21 and the Android SDK (platform 37), and configure `ANDROID_HOME` or
+Install JDK 21 (`mise install` provides the pinned one) and the Android SDK (platform 37), and configure `ANDROID_HOME` or
 a local, untracked `local.properties`. Use the checked-in wrapper. Run only one
 Gradle invocation at a time in this workspace.
 
@@ -69,7 +69,8 @@ gradlew.bat testDebugUnitTest --console=plain
 gradlew.bat connectedDebugAndroidTest --console=plain
 ```
 
-For macOS / Linux, replace `gradlew.bat` with `./gradlew`. Connected tests need an
+For macOS / Linux, replace `gradlew.bat` with `./gradlew`. With [mise](https://mise.jdx.dev),
+`mise run check` runs every check that needs no device. Connected tests need an
 attached device or emulator and cover the debug instrumentation suite. JSON export
 coverage runs separately against the `minifiedSmoke` build below.
 
@@ -326,12 +327,12 @@ Audio files are accessed via Android share intents — no `READ_EXTERNAL_STORAGE
 
 ## Repository security
 
-CI scans each pushed commit and each pull request's commits with Gitleaks, and manual CI runs scan the full Git history, while `.gitleaks.toml` excludes generated build, Gradle, and local-tool directories from filesystem scans. Grype receives only the CycloneDX SBOM generated from `releaseRuntimeClasspath` and fails on fixed high or critical findings; it does not crawl the workspace.
+CI scans the full Git history with Gitleaks and its default rules on every run. `.gitleaks.toml` excludes generated build, Gradle, and local-tool directories from filesystem scans only. Grype receives only the CycloneDX SBOM generated from `releaseRuntimeClasspath` and fails on fixed high or critical findings; it does not crawl the workspace.
 
 Equivalent scoped local scans are:
 
 ```bash
-gitleaks git --config .gitleaks.toml --redact .
+mise run check:secrets
 gitleaks dir --config .gitleaks.toml --redact .
 ./gradlew :app:cyclonedxDirectBom --console=plain
 grype sbom:app/build/reports/cyclonedx-release/bom.json --only-fixed --fail-on high
@@ -341,12 +342,13 @@ The checked-in wrapper uses Gradle 9.8.1 with Detekt 1.23.8. The tooling-only Gr
 
 Dependency updates are configured through [Renovate](renovate.json), which extends
 the shared `AndreaCovelli/renovate-config` preset. CI runs quality checks, the debug
-build and unit tests, separate `debug` and `minifiedSmoke` device suites, security
-scans, and actionlint for `.github/` changes. Path filters select applicable checks
-(`minifiedSmoke` only for R8, export, and build-configuration changes; SBOM and Grype
-scans for dependency changes and weekly); a push to main skips the device suites when a
-pull request already validated its tree; manual CI runs execute all checks. `Validate` aggregates the results. See [the release guide](release-guide.txt) for
-signing setup and tag-triggered releases.
+build and unit tests, separate `debug` and `minifiedSmoke` device suites, a secret scan, a
+dependency scan, and actionlint. Each check runs only when its files changed, compared with
+the pull request's base or with the last commit that passed on main. To keep pull requests
+fast, `minifiedSmoke` runs there only for R8, export, and build changes, and on main for
+any app change. The dependency scan also runs weekly and before each release; manual CI runs
+execute everything. `Validate` aggregates the results. See
+[the release guide](release-guide.txt) for signing setup and tag-triggered releases.
 
 ---
 
