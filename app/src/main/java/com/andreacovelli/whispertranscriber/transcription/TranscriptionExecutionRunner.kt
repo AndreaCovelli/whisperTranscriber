@@ -2,7 +2,6 @@ package com.andreacovelli.whispertranscriber.transcription
 
 import android.content.Context
 import android.database.SQLException
-import android.media.MediaCodec
 import android.net.Uri
 import android.util.Log
 import androidx.core.net.toUri
@@ -112,16 +111,6 @@ class TranscriptionExecutionRunner @Inject constructor(
             Log.i(TAG, "Transcription attempt was superseded")
         } catch (e: TransientWorkException) {
             retryOrFail(job, executionOwnerId, postTranscriptionWorkSpec, e.userMessage, onProgressNotification)
-        } catch (e: MediaCodec.CodecException) {
-            // The media service can stop under a running decoder, as it does when the device shuts down.
-            Log.w(TAG, "Audio decoder failed with error ${e.errorCode}")
-            retryOrFail(
-                job,
-                executionOwnerId,
-                postTranscriptionWorkSpec,
-                UserMessage(R.string.transcription_decoder_failed),
-                onProgressNotification,
-            )
         } catch (e: Exception) {
             // Every other failure is terminal. The claim must be released here: stale claims are only
             // recovered for previous processes, so a held claim would stall the queue until process death.

@@ -16,10 +16,13 @@ import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.UserFacingIOException
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.requireUserFacing
+import com.andreacovelli.whispertranscriber.transcription.TransientWorkException
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -27,9 +30,13 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private class ScratchBuffers {
     var shortScratch = ShortArray(0)
@@ -63,6 +70,7 @@ object HardwareAudioConverter {
     private const val PROGRESS_INTERVAL_NS = 250_000_000L
     private const val END_OF_STREAM_STALL_TIMEOUT_NS = 5_000_000_000L
     private const val DRAIN_POLL_INTERVAL_MS = 250L
+    private const val DECODER_ERROR_TIMEOUT_MS = 1_000L
 
     // Each codec round trip costs milliseconds, so batching access units is what makes long files fast.
     private const val MAX_ACCESS_UNITS_PER_INPUT = 64
@@ -99,6 +107,8 @@ object HardwareAudioConverter {
         class Failed(val error: MediaCodec.CodecException) : DecoderEvent
     }
 
+    // The media APIs fail with unrelated exception types once their services stop.
+    @Suppress("TooGenericExceptionCaught")
     suspend fun convertTo16kMonoWav(
         context: Context,
         inputUri: Uri,
@@ -107,7 +117,7 @@ object HardwareAudioConverter {
         maximumDurationUsExclusive: Long? = null,
         onProgress: (suspend (Float) -> Unit)? = null,
     ): Result = withContext(ioDispatcher) {
-        EncodedAudioSources.openInProcess(context, inputUri)?.let { decodable ->
+        val inProcessFailure = EncodedAudioSources.openInProcess(context, inputUri)?.let { decodable ->
             try {
                 return@withContext convert(context, decodable, outputFile, maximumDurationUsExclusive, onProgress)
             } catch (error: DecoderFailureException) {
@@ -117,18 +127,34 @@ object HardwareAudioConverter {
                     "Decoder rejected the in-process track; using the platform extractor",
                     error.cause,
                 )
+                error
             }
         }
         try {
             val decodable = EncodedAudioSources.openPlatform(context, inputUri)
             convert(context, decodable, outputFile, maximumDurationUsExclusive, onProgress)
-        } catch (error: DecoderFailureException) {
-            throw error.cause
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // When the media services stop, as in a shutdown, the platform extractor fails too, with an error that
+            // looks like an unreadable file. The first failure tells the two apart.
+            val decoderFailure = inProcessFailure?.takeIf { it.isTransient } ?: error as? DecoderFailureException
+            throw when {
+                decoderFailure == null -> error
+
+                decoderFailure.isTransient ->
+                    TransientWorkException(UserMessage(R.string.transcription_decoder_failed), decoderFailure.cause)
+
+                else -> decoderFailure.cause
+            }
         }
     }
 
     /** A decoder failure that the platform extractor's description of the same track may avoid. */
-    private class DecoderFailureException(override val cause: Exception) : Exception(cause)
+    private class DecoderFailureException(override val cause: Exception) : Exception(cause) {
+        /** Whether the decoder stopped or could not be created, rather than refusing the audio. */
+        val isTransient get() = cause is MediaCodec.CodecException || cause is IOException
+    }
 
     /** Converts and releases [decodable]; decoder failures are thrown as [DecoderFailureException]. */
     private suspend fun convert(
@@ -211,7 +237,7 @@ object HardwareAudioConverter {
     /** Runs a codec setup call, reporting the ways a decoder can refuse a format as [DecoderFailureException]. */
     private inline fun <T> decoderCall(action: () -> T): T = try {
         action()
-    } catch (error: java.io.IOException) {
+    } catch (error: IOException) {
         throw DecoderFailureException(error)
     } catch (error: IllegalArgumentException) {
         throw DecoderFailureException(error)
@@ -289,13 +315,13 @@ object HardwareAudioConverter {
                 }
 
                 is DecoderEvent.InputAvailable -> {
-                    val presentationTimeUs = input.queue(event.index)
+                    val presentationTimeUs = codecCall(events) { input.queue(event.index) }
                     progressState = updateProgress(durationUs, presentationTimeUs, progressState, onProgress)
                 }
 
                 is DecoderEvent.OutputAvailable -> {
                     drainWatchdog.onOutput()
-                    outputEos = processOutputBuffer(decoder, event, state, scratchBuffers)
+                    outputEos = codecCall(events) { processOutputBuffer(decoder, event, state, scratchBuffers) }
                 }
 
                 is DecoderEvent.FormatChanged -> {
@@ -306,6 +332,18 @@ object HardwareAudioConverter {
                 is DecoderEvent.Failed -> throw event.error
             }
         }
+    }
+
+    /** Runs [action]; a failed codec rejects calls without the reason, which is then taken from its error callback. */
+    private suspend inline fun <T> codecCall(events: ReceiveChannel<DecoderEvent>, action: () -> T): T = try {
+        action()
+    } catch (error: MediaCodec.CodecException) {
+        throw error
+    } catch (error: IllegalStateException) {
+        val failure = withTimeoutOrNull(DECODER_ERROR_TIMEOUT_MS) {
+            events.receiveAsFlow().filterIsInstance<DecoderEvent.Failed>().firstOrNull()
+        }
+        throw failure?.error ?: error
     }
 
     /** Waits briefly for the next event; unlike a timeout around receive(), select never drops one. */
