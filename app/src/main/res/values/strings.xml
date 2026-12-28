@@ -26,6 +26,8 @@
     <string name="summarize_again">Summarize again</string>
     <string name="settings_speaker_diarization">Speaker Diarization</string>
     <string name="settings_speaker_diarization_body">Label speakers in transcriptions when the provider can distinguish them</string>
+    <string name="settings_clean_transcript">Clean Transcript</string>
+    <string name="settings_clean_transcript_body">Leave out filler words and, where possible, false starts</string>
     <string name="settings_transcription_hints_title">Language and Vocabulary</string>
     <string name="settings_transcription_language_label">Recording language</string>
     <string name="settings_transcription_language_automatic">Detect automatically</string>
@@ -188,7 +190,7 @@
     <string name="api_key_keystore_error">Keystore Error: %1$s. Please re-enter your key.</string>
     <string name="api_key_forget">Forget key</string>
     <string name="provider_group_microsoft">Microsoft Models</string>
-    <string name="provider_option_microsoft_speech">MAI Transcribe 2</string>
+    <string name="provider_option_microsoft_speech">MAI Transcribe 2.5</string>
     <string name="provider_group_gemini_models">Gemini Models</string>
     <string name="provider_option_flash_lite">Gemini Flash Lite</string>
     <string name="provider_option_flash">Gemini Flash</string>
@@ -229,7 +231,7 @@
 
     <!-- Provider labels -->
     <string name="provider_name_microsoft_speech">Microsoft Speech</string>
-    <string name="provider_label_microsoft">Microsoft MAI Transcribe 2</string>
+    <string name="provider_label_microsoft">Microsoft MAI Transcribe</string>
     <string name="provider_label_gemini_custom">Gemini Custom</string>
     <string name="provider_custom_model_not_set">Custom Gemini model (not set)</string>
 
@@ -271,7 +273,7 @@
     <string name="microsoft_speech_audio_empty">Microsoft MAI Transcribe received an empty audio file.</string>
     <string name="microsoft_speech_language_not_identified">Microsoft MAI Transcribe could not identify the spoken language. Choose the recording language in Settings and retry.</string>
     <string name="microsoft_speech_language_unsupported">Microsoft MAI Transcribe does not support the selected recording language. Choose another language or Detect automatically in Settings.</string>
-    <string name="microsoft_speech_model_unavailable">MAI-Transcribe-2 is not available for this Speech resource. Check that its region supports MAI Transcribe.</string>
+    <string name="microsoft_speech_model_unavailable">The requested MAI Transcribe model is not available for this Speech resource. Check that its region supports the model.</string>
     <string name="microsoft_speech_quota_exhausted">Quota exhausted for Microsoft Speech. Check your Azure resource\'s pricing tier or wait for the quota to reset.</string>
     <string name="microsoft_speech_access_denied">Microsoft Speech denied access. Check that the key\'s Speech resource is active and can use MAI Transcribe.</string>
     <string name="microsoft_speech_request_rejected">Microsoft MAI Transcribe rejected the request (HTTP %1$d): %2$s</string>

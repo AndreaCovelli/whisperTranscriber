@@ -62,7 +62,7 @@ internal interface ProviderTranscriber {
 
 // Microsoft documents this as the latest generally available Speech-to-Text REST API version.
 internal const val MICROSOFT_SPEECH_API_VERSION = "2025-10-15"
-internal const val MICROSOFT_MAI_TRANSCRIBE_MODEL = "MAI-Transcribe-2"
+internal const val MICROSOFT_MAI_TRANSCRIBE_MODEL = "MAI-Transcribe-2.5"
 
 internal class MicrosoftSpeechTranscriber(
     private val apiKey: CharArray,
@@ -407,7 +407,7 @@ internal fun parseMicrosoftSpeechTranscriptText(response: JSONObject): String {
         .trim()
 }
 
-// MAI-Transcribe-2 diarization supports shorter recordings than plain transcription. Microsoft
+// MAI-Transcribe diarization supports shorter recordings than plain transcription. Microsoft
 // does not publish the exact limit; longer diarized requests have been reported to fail with
 // HTTP 408, 500, or 503 from about 15 minutes, while the same audio transcribes without diarization.
 internal const val MICROSOFT_DIARIZATION_FALLBACK_MIN_DURATION_US = 10L * 60L * 1_000_000L
@@ -424,7 +424,10 @@ internal fun buildMicrosoftSpeechDefinition(
         "enhancedMode",
         JSONObject()
             .put("enabled", true)
-            .put("model", modelName),
+            .put("model", modelName)
+            .apply {
+                if (hints.cleanTranscript) put("modelOptions", JSONObject().put("transcribeStyle", "clean"))
+            },
     )
     .apply {
         if (speakerDiarizationEnabled) put("diarization", JSONObject().put("enabled", true))

@@ -13,7 +13,7 @@ import androidx.room.migration.Migration
         TranscriptionJob::class,
         TranscribedPart::class,
     ],
-    version = 21,
+    version = 22,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

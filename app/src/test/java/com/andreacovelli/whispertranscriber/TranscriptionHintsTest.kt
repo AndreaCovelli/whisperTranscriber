@@ -27,7 +27,7 @@ class TranscriptionHintsTest {
 
     @Test
     fun parseVocabulary_limitsTermCount() {
-        val terms = parseVocabulary((1..150).joinToString("\n") { "term$it" })
+        val terms = parseVocabulary((1..MAX_VOCABULARY_TERMS + 1).joinToString("\n") { "term$it" })
 
         assertEquals(MAX_VOCABULARY_TERMS, terms.size)
         assertEquals("term1", terms.first())
@@ -37,9 +37,10 @@ class TranscriptionHintsTest {
     fun normalizeTranscriptionLanguage_acceptsOnlySupportedCodes() {
         assertEquals("it", normalizeTranscriptionLanguage(" IT "))
         assertEquals("yue", normalizeTranscriptionLanguage("yue"))
+        assertEquals("hr", normalizeTranscriptionLanguage("hr"))
         assertEquals("", normalizeTranscriptionLanguage("xx"))
         assertEquals("", normalizeTranscriptionLanguage(null))
-        assertEquals(60, TRANSCRIPTION_LANGUAGE_CODES.toSet().size)
+        assertEquals(65, TRANSCRIPTION_LANGUAGE_CODES.toSet().size)
     }
 
     @Test
@@ -50,9 +51,10 @@ class TranscriptionHintsTest {
             speakerDiarizationEnabled = false,
             languageHint = "de",
             vocabulary = "Zürich, ETH",
+            cleanTranscriptEnabled = true,
         )
 
-        assertEquals(TranscriptionHints("de", listOf("Zürich", "ETH")), settings.hints())
+        assertEquals(TranscriptionHints("de", listOf("Zürich", "ETH"), cleanTranscript = true), settings.hints())
     }
 
     @Test
@@ -62,9 +64,10 @@ class TranscriptionHintsTest {
             displayName = "a.wav",
             languageHint = "fr",
             vocabulary = encodeVocabulary(listOf("Lyon", "SNCF")),
+            cleanTranscriptEnabled = true,
         )
 
-        assertEquals(TranscriptionHints("fr", listOf("Lyon", "SNCF")), job.transcriptionHints())
+        assertEquals(TranscriptionHints("fr", listOf("Lyon", "SNCF"), cleanTranscript = true), job.transcriptionHints())
     }
 
     @Test
@@ -73,6 +76,30 @@ class TranscriptionHintsTest {
 
         assertFalse(definition.has("locales"))
         assertFalse(definition.has("phraseList"))
+        assertFalse(definition.getJSONObject("enhancedMode").has("modelOptions"))
+    }
+
+    @Test
+    fun microsoftDefinition_requestsTheCleanStyle() {
+        val definition = buildMicrosoftSpeechDefinition(
+            "MAI-Transcribe-2.5",
+            speakerDiarizationEnabled = false,
+            hints = TranscriptionHints(cleanTranscript = true),
+        )
+
+        val options = definition.getJSONObject("enhancedMode").getJSONObject("modelOptions")
+        assertEquals("clean", options.getString("transcribeStyle"))
+    }
+
+    @Test
+    fun geminiPrompt_asksToLeaveOutFillerWordsForACleanTranscript() {
+        val prompt = buildGeminiTranscriptionPrompt(
+            speakerDiarizationEnabled = false,
+            speakerLabelPrefix = "Speaker",
+            hints = TranscriptionHints(cleanTranscript = true),
+        )
+
+        assertTrue(prompt.contains("Leave out filler words"))
     }
 
     @Test
@@ -114,5 +141,6 @@ class TranscriptionHintsTest {
         assertTrue(prompt.contains("Speaker A: Hello"))
         assertFalse(prompt.contains("The speech is in"))
         assertFalse(prompt.contains("spelling"))
+        assertFalse(prompt.contains("filler words"))
     }
 }

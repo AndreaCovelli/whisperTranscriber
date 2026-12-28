@@ -264,6 +264,7 @@ interface TranscriptionJobDao {
             j.speakerDiarizationEnabled,
             j.languageHint,
             j.vocabulary,
+            j.cleanTranscriptEnabled,
             j.historyId,
             j.timestamp,
             j.finishedAt
@@ -403,7 +404,8 @@ interface TranscriptionJobDao {
             queuedSummarizerCustomModelName = :queuedSummarizerCustomModelName,
             speakerDiarizationEnabled = :speakerDiarizationEnabled,
             languageHint = :languageHint,
-            vocabulary = :vocabulary
+            vocabulary = :vocabulary,
+            cleanTranscriptEnabled = :cleanTranscriptEnabled
         WHERE id = :jobId
           AND status IN ('$JOB_STATUS_ERROR', '$JOB_STATUS_CANCELLED')
           AND isRunning = 0 AND isSummarizing = 0
@@ -420,6 +422,7 @@ interface TranscriptionJobDao {
         speakerDiarizationEnabled: Boolean,
         languageHint: String,
         vocabulary: String,
+        cleanTranscriptEnabled: Boolean,
     ): Int
 
     @Query(

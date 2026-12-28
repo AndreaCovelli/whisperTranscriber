@@ -28,8 +28,11 @@ internal object TranscriptionMimeSupport {
 
     val microsoftSpeechWavReencodeMimeTypes = wavMimeTypes
 
-    /** Leading bytes [resolveUploadMimeType] needs to recognize a container. */
-    const val CONTAINER_SIGNATURE_BYTES = 12
+    /** Leading bytes needed to recognize a container, and the codec of an Ogg stream. */
+    const val CONTAINER_SIGNATURE_BYTES = 36
+
+    private const val OGG_SEGMENT_COUNT_OFFSET = 26
+    private const val OGG_SEGMENT_TABLE_OFFSET = 27
 
     private val flacMimeTypes = setOf("audio/flac", "audio/x-flac")
     private val oggMimeTypes = setOf("audio/ogg", "audio/vorbis", "audio/opus")
@@ -45,6 +48,25 @@ internal object TranscriptionMimeSupport {
     fun resolveUploadMimeType(declaredMimeType: String?, header: ByteArray): String? {
         val detected = detectContainerMimeTypes(header) ?: return declaredMimeType
         return if (declaredMimeType in detected) declaredMimeType else detected.first()
+    }
+
+    /**
+     * Returns the type to upload the audio under without converting it, or null when the provider needs a
+     * conversion. Microsoft accepts Ogg only with Opus audio, which the Ogg MIME types do not tell apart from
+     * Vorbis, so that decision reads [header].
+     */
+    fun nativeUploadMimeType(mimeType: String?, header: ByteArray, usingMicrosoftSpeech: Boolean): String? = when {
+        !usingMicrosoftSpeech -> mimeType?.takeIf { it in geminiNativeUploadMimeTypes }
+        isOggOpus(header) -> "audio/ogg"
+        mimeType in microsoftSpeechWavReencodeMimeTypes -> null
+        else -> mimeType?.takeIf { it in microsoftSpeechNativeUploadMimeTypes }
+    }
+
+    /** The first Ogg page holds only the codec's identification packet, right after the segment table. */
+    private fun isOggOpus(header: ByteArray): Boolean {
+        if (!header.hasAsciiAt(0, "OggS") || header.size <= OGG_SEGMENT_COUNT_OFFSET) return false
+        val segmentCount = header[OGG_SEGMENT_COUNT_OFFSET].toInt() and 0xFF
+        return header.hasAsciiAt(OGG_SEGMENT_TABLE_OFFSET + segmentCount, "OpusHead")
     }
 
     private fun detectContainerMimeTypes(header: ByteArray): Set<String>? = when {

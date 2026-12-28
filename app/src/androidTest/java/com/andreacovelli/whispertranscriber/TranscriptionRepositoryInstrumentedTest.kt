@@ -377,6 +377,7 @@ class TranscriptionRepositoryInstrumentedTest {
             assertTrue(retried.speakerDiarizationEnabled)
             assertEquals("it", retried.languageHint)
             assertEquals("Covelli\nKotlin", retried.vocabulary)
+            assertTrue(retried.cleanTranscriptEnabled)
             assertEquals(RetryResult.INELIGIBLE_STATUS, retryWithMicrosoft(jobId))
             repository.cancelJob(jobId, UserMessage.verbatim("Cancelled"))
             audio.delete()
@@ -462,7 +463,7 @@ class TranscriptionRepositoryInstrumentedTest {
         jobId, TranscriptionProvider.MICROSOFT_MAI_TRANSCRIBE.name,
         TranscriptionProvider.MICROSOFT_MAI_TRANSCRIBE.modelName,
         false, false, "", "", speakerDiarizationEnabled = true,
-        hints = TranscriptionHints("it", listOf("Covelli", "Kotlin")),
+        hints = TranscriptionHints("it", listOf("Covelli", "Kotlin"), cleanTranscript = true),
     )
 
     @Test

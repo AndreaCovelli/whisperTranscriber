@@ -107,14 +107,16 @@ class ApiKeyManagerInstrumentedTest {
     fun transcriptionHints_areSavedAndClearedWithQueueSettings() = runBlocking {
         apiKeyManager.saveTranscriptionLanguage(" IT ")
         apiKeyManager.saveTranscriptionVocabulary("  Covelli, Kotlin \n")
+        apiKeyManager.saveCleanTranscript(true)
 
         val saved = apiKeyManager.getTranscriptionQueueSettings()
         assertEquals("it", saved.languageHint)
         assertEquals("Covelli, Kotlin", saved.vocabulary)
-        assertEquals(TranscriptionHints("it", listOf("Covelli", "Kotlin")), saved.hints())
+        assertEquals(TranscriptionHints("it", listOf("Covelli", "Kotlin"), cleanTranscript = true), saved.hints())
 
         apiKeyManager.saveTranscriptionLanguage("unsupported")
         apiKeyManager.saveTranscriptionVocabulary(" ")
+        apiKeyManager.saveCleanTranscript(false)
 
         assertEquals(TranscriptionHints(), apiKeyManager.getTranscriptionQueueSettings().hints())
     }
@@ -161,6 +163,7 @@ class ApiKeyManagerInstrumentedTest {
         apiKeyManager.saveSpeakerDiarization(false)
         apiKeyManager.saveTranscriptionLanguage("")
         apiKeyManager.saveTranscriptionVocabulary("")
+        apiKeyManager.saveCleanTranscript(false)
         apiKeyManager.saveSummaryStyle(SummaryStyle.AUTOMATIC)
         apiKeyManager.saveSummaryCustomPrompt("")
     }

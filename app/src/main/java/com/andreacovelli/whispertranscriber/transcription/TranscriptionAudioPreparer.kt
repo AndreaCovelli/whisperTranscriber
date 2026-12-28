@@ -80,20 +80,19 @@ class TranscriptionAudioPreparer @Inject constructor(
         listener: AudioPreparationListener,
     ): PreparedAudioInput {
         // Checked on every run, so jobs queued under a mislabeled type are corrected on retry.
-        val mimeType = TranscriptionMimeSupport.resolveUploadMimeType(inputMimeType, readContainerHeader(uri))
-        val conversionNeeded = mimeType == null ||
-            (usingMicrosoftSpeech && shouldConvertForMicrosoftSpeech(mimeType)) ||
-            (!usingMicrosoftSpeech && mimeType !in TranscriptionMimeSupport.geminiNativeUploadMimeTypes)
+        val header = readContainerHeader(uri)
+        val mimeType = TranscriptionMimeSupport.resolveUploadMimeType(inputMimeType, header)
+        val nativeMimeType = TranscriptionMimeSupport.nativeUploadMimeType(mimeType, header, usingMicrosoftSpeech)
         val policy = AudioChunkingPolicy.forProvider(usingMicrosoftSpeech)
         // Splitting works on decoded PCM, so long recordings are converted even when the format is supported.
-        val chunkingNeeded = !conversionNeeded && policy.requiresChunking(
+        val chunkingNeeded = nativeMimeType != null && policy.requiresChunking(
             reusableLocalFileForUri(uri)?.let { file -> withContext(ioDispatcher) { inspectDurationUsOrUnknown(file) } }
                 ?: -1L,
         )
-        return if (conversionNeeded || chunkingNeeded) {
+        return if (nativeMimeType == null || chunkingNeeded) {
             prepareConvertedAudio(jobId, uri, mimeType, usingMicrosoftSpeech, chunkingNeeded, listener)
         } else {
-            prepareNativeAudio(jobId, uri, mimeType, usingMicrosoftSpeech, listener)
+            prepareNativeAudio(jobId, uri, nativeMimeType, usingMicrosoftSpeech, listener)
         }
     }
 
@@ -129,10 +128,6 @@ class TranscriptionAudioPreparer @Inject constructor(
             Log.w(TAG, "Failed to delete temporary audio")
         }
     }
-
-    private fun shouldConvertForMicrosoftSpeech(inputMimeType: String): Boolean =
-        inputMimeType !in TranscriptionMimeSupport.microsoftSpeechNativeUploadMimeTypes ||
-            inputMimeType in TranscriptionMimeSupport.microsoftSpeechWavReencodeMimeTypes
 
     /**
      * Writes part [index] of [input] to its own temporary WAV file. The caller owns the returned input's

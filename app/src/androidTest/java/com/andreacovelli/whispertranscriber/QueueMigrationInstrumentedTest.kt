@@ -58,4 +58,36 @@ class QueueMigrationInstrumentedTest {
             }
         }
     }
+
+    @Test
+    fun migrationToVersion22_keepsQueuedJobsVerbatim() {
+        migrationHelper.createDatabase(databaseName, 21).use { db ->
+            db.execSQL(
+                """
+                INSERT INTO active_jobs(id, uri, displayName, sourceMimeType, stagedFilePath, providerName,
+                    summarizeAfterTranscription, notifyResult, queuedSummarizerProviderName,
+                    queuedSummarizerCustomModelName, queuedSummaryStyle, queuedSummaryCustomPrompt, status, progress,
+                    transcript, language, model, summary, summaryProviderName, summaryModel, summaryStatus, isRunning,
+                    isSummarizing, autoSummaryAttempted, executionOwnerId, summaryAttemptId, retryCount,
+                    speakerDiarizationEnabled, languageHint, vocabulary, timestamp, finishedAt)
+                VALUES (7, 'content://queued', 'queued.ogg', 'audio/ogg', '/staged.ogg', 'MICROSOFT_MAI_TRANSCRIBE',
+                    0, 0, '', '', '', '', '$JOB_STATUS_QUEUED', 0,
+                    '', '', '', '', '', '', '', 0, 0, 0, '', '', 0, 1, 'it', 'Kotlin', 100, 0)
+                """.trimIndent(),
+            )
+        }
+
+        migrationHelper.runMigrationsAndValidate(databaseName, 22, true, *AppDatabase.MIGRATIONS).use { db ->
+            db.query(
+                "SELECT displayName, status, speakerDiarizationEnabled, vocabulary, cleanTranscriptEnabled " +
+                    "FROM active_jobs WHERE id = 7",
+            ).use { row ->
+                assertTrue(row.moveToNext())
+                assertEquals(
+                    listOf("queued.ogg", JOB_STATUS_QUEUED, "1", "Kotlin", "0"),
+                    List(row.columnCount, row::getString),
+                )
+            }
+        }
+    }
 }

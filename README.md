@@ -7,12 +7,13 @@ Share one or more audio files from a file manager or audio player, pick them in 
 
 ## Features
 
-- **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2 or Gemini (Flash Lite, Flash, Pro, or a custom model)
+- **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2.5 or Gemini (Flash Lite, Flash, Pro, or a custom model)
 - **In-app recording** — record from the microphone, including with the screen off; the recording is saved as Ogg-Opus to `Recordings/WhisperTranscriber` and queued for transcription, and one cut off by a crash or restart is recovered when the app next starts
 - **Batch processing** — share multiple audio files at once; jobs are staged locally, queued, and processed sequentially
 - **Long recordings** — audio longer than a provider handles well in one request is split at pauses and transcribed in parts
 - **AI summarization** — generate summaries manually or automatically after transcription, with a separately selected Gemini model and a choice of summary styles or a custom prompt (requires a Gemini API key)
 - **Speaker labels** — optionally label distinguishable speakers in Microsoft MAI Transcribe or Gemini transcripts
+- **Clean transcripts** — optionally leave out filler words and, where possible, false starts
 - **Background sharing** — stay in the sharing app while audio is queued, and receive the transcript or summary in a result notification
 - **Transcription history** — all transcripts are saved locally in a searchable Room database
 - **Secure key storage** — API keys are encrypted with AES-256-GCM via Android Keystore and never stored in plaintext
@@ -185,7 +186,7 @@ shapes summaries as an automatic summary, key points, action items, meeting minu
 your own prompt; queued audio keeps the style chosen when it was queued, like the summarizer
 model. On a job card, the menu next to **Summarize** picks a different style for that one
 summary, and **Summarize again** replaces an existing summary in any style. **Speaker Diarization**
-is available for Microsoft MAI Transcribe 2 and Gemini transcription and labels
+is available for Microsoft MAI Transcribe 2.5 and Gemini transcription and labels
 speakers when they can be distinguished.
 
 Enable **Stay in current app when sharing** to queue audio without opening the main
@@ -203,7 +204,7 @@ The Microsoft endpoint setting accepts either an Azure Speech region such as `ea
 ### Microsoft MAI Transcribe flow
 
 1. The audio file is sent in a single request to the Azure Speech `transcriptions:transcribe` endpoint using API version `2025-10-15`.
-2. The request enables enhanced mode with model `MAI-Transcribe-2`.
+2. The request enables enhanced mode with model `MAI-Transcribe-2.5`.
 3. The API processes the audio and returns the full transcript in the response.
 4. The finished transcript is saved to local history.
 
@@ -241,12 +242,12 @@ If the selected provider does not natively support the file's MIME type, `Hardwa
 
 | Provider           | Accepted MIME types                                                                               |
 |--------------------|---------------------------------------------------------------------------------------------------|
-| **Microsoft MAI**  | `audio/wav`, `audio/x-wav`, `audio/wave`, `audio/mp3`, `audio/mpeg`, `audio/flac`, `audio/x-flac` |
+| **Microsoft MAI**  | `audio/wav`, `audio/x-wav`, `audio/wave`, `audio/mp3`, `audio/mpeg`, `audio/flac`, `audio/x-flac`, `audio/ogg` (Opus) |
 | **Gemini**         | `audio/wav`, `audio/x-wav`, `audio/wave`, `audio/mp3`, `audio/mpeg`, `audio/aiff`, `audio/x-aiff`, `audio/aac`, `audio/ogg`, `audio/vorbis`, `audio/flac`, `audio/x-flac` |
 | **Auto-converted** | Other accepted audio shares are converted to 16 kHz mono WAV when Android can decode them |
 
 Microsoft accepts the WAV MIME types above, but the app re-encodes them before
-upload. Share intake accepts supported audio extensions (`aac`, `aif`, `aiff`, `amr`,
+upload. Ogg files with Vorbis audio are converted for Microsoft. Share intake accepts supported audio extensions (`aac`, `aif`, `aiff`, `amr`,
 `flac`, `m4a`, `mp3`, `mp4`, `oga`, `ogg`, `opus`, `wav`, `wave`, `webm`); conversion
 still depends on the device's decoder support.
 

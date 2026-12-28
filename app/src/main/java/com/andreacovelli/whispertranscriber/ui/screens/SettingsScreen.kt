@@ -124,6 +124,7 @@ internal fun SettingsScreenContent(
             SettingsSectionHeader(stringResource(R.string.settings_section_general))
             TranscriptionProviderCard(uiState = uiState, dispatch = dispatch)
             SpeakerDiarizationCard(uiState = uiState, dispatch = dispatch)
+            CleanTranscriptCard(uiState = uiState, dispatch = dispatch)
             TranscriptionHintsCard(uiState = uiState, dispatch = dispatch)
             SummarizerProviderCard(uiState = uiState, dispatch = dispatch)
             SummaryStyleCard(uiState = uiState, dispatch = dispatch)
@@ -201,6 +202,16 @@ private fun SpeakerDiarizationCard(uiState: SettingsUiState, dispatch: (Settings
         body = stringResource(R.string.settings_speaker_diarization_body),
         checked = uiState.speakerDiarizationEnabled,
         onCheckedChange = { dispatch(SettingsMsg.SetSpeakerDiarization(it)) },
+    )
+}
+
+@Composable
+private fun CleanTranscriptCard(uiState: SettingsUiState, dispatch: (SettingsMsg) -> Unit) {
+    SettingsToggleCard(
+        title = stringResource(R.string.settings_clean_transcript),
+        body = stringResource(R.string.settings_clean_transcript_body),
+        checked = uiState.cleanTranscriptEnabled,
+        onCheckedChange = { dispatch(SettingsMsg.SetCleanTranscript(it)) },
     )
 }
 
