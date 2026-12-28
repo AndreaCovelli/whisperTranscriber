@@ -286,6 +286,21 @@ private val MIGRATION_20_21 = object : Migration(20, 21) {
     override fun migrate(db: SupportSQLiteDatabase) {
         // One scheduler job now runs every file, so rows no longer record which backend runs them.
         db.execSQL("ALTER TABLE active_jobs DROP COLUMN executionBackend")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS transcribed_parts (
+                jobId INTEGER NOT NULL,
+                startSample INTEGER NOT NULL,
+                endSample INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                language TEXT NOT NULL,
+                model TEXT NOT NULL,
+                speakerLabels INTEGER NOT NULL,
+                PRIMARY KEY(jobId, startSample, endSample),
+                FOREIGN KEY(jobId) REFERENCES active_jobs(id) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
     }
 }
 

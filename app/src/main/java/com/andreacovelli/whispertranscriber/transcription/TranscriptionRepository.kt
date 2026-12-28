@@ -9,10 +9,12 @@ import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.data.AppDatabase
 import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.data.HistoryRepository
+import com.andreacovelli.whispertranscriber.data.TranscribedPart
 import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
 import com.andreacovelli.whispertranscriber.data.TranscriptionHistoryDao
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.data.TranscriptionJobDao
+import com.andreacovelli.whispertranscriber.media.AudioChunk
 import com.andreacovelli.whispertranscriber.queue.MAX_NONTERMINAL_JOBS
 import com.andreacovelli.whispertranscriber.queue.RetryResult
 import com.andreacovelli.whispertranscriber.settings.SummarizationSettings
@@ -109,7 +111,38 @@ class TranscriptionRepository @Inject constructor(
                 speakerLabels = data.speakerLabels,
             ),
         )
+        jobDao.deleteTranscribedParts(id)
         jobDao.updateResult(id = id, ownerId = ownerId, historyId = historyId) > 0
+    }
+
+    /** Parts of a long recording that earlier attempts already transcribed with the job's current settings. */
+    internal suspend fun getTranscribedParts(jobId: Int): Map<AudioChunk, TranscriptionData> =
+        jobDao.getTranscribedParts(jobId).associate { part ->
+            AudioChunk(part.startSample, part.endSample) to
+                TranscriptionData(part.text, part.language, part.model, part.speakerLabels)
+        }
+
+    /** Keeps a finished part for later attempts. Returns false when [ownerId] no longer runs the job. */
+    internal suspend fun saveTranscribedPart(
+        jobId: Int,
+        ownerId: String,
+        chunk: AudioChunk,
+        data: TranscriptionData,
+    ): Boolean = db.withTransaction {
+        val job = jobDao.getJobById(jobId)
+        if (job?.executionOwnerId != ownerId || !job.isRunning) return@withTransaction false
+        jobDao.insertTranscribedPart(
+            TranscribedPart(
+                jobId = jobId,
+                startSample = chunk.startSample,
+                endSample = chunk.endSample,
+                text = data.text,
+                language = data.language,
+                model = data.model,
+                speakerLabels = data.speakerLabels,
+            ),
+        )
+        true
     }
 
     suspend fun updateError(id: Int, ownerId: String, error: UserMessage, status: String): Boolean =
@@ -152,6 +185,7 @@ class TranscriptionRepository @Inject constructor(
         if (job.historyId != null) {
             historyRepository.clearContent(job.historyId, field)
         } else {
+            jobDao.deleteTranscribedParts(jobId)
             when (field) {
                 HistoryContentField.TRANSCRIPT -> jobDao.clearTranscriptionResult(jobId, System.currentTimeMillis())
                 HistoryContentField.SUMMARY -> jobDao.clearSummaryResult(jobId, System.currentTimeMillis())
@@ -214,6 +248,13 @@ class TranscriptionRepository @Inject constructor(
         if (jobDao.countNonterminalJobs() >= MAX_NONTERMINAL_JOBS) {
             return@withTransaction RetryResult.QUEUE_FULL
         }
+        val vocabulary = encodeVocabulary(hints.vocabulary)
+        val sameTranscriptionSettings = job.providerName == providerName &&
+            job.requestedModel == requestedModel &&
+            job.speakerDiarizationEnabled == speakerDiarizationEnabled &&
+            job.languageHint == hints.languageCode &&
+            job.vocabulary == vocabulary
+        if (!sameTranscriptionSettings) jobDao.deleteTranscribedParts(jobId)
         jobDao.retryById(
             jobId = jobId,
             providerName = providerName,
@@ -224,7 +265,7 @@ class TranscriptionRepository @Inject constructor(
             queuedSummarizerCustomModelName = queuedSummarizerCustomModelName,
             speakerDiarizationEnabled = speakerDiarizationEnabled,
             languageHint = hints.languageCode,
-            vocabulary = encodeVocabulary(hints.vocabulary),
+            vocabulary = vocabulary,
         )
         jobDao.updateQueuedSummaryStyle(jobId, queuedSummaryStyle, queuedSummaryCustomPrompt)
         RetryResult.ACCEPTED

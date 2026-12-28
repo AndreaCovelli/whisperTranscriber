@@ -7,7 +7,12 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 
 @Database(
-    entities = [TranscriptionHistory::class, TranscriptionHistoryFts::class, TranscriptionJob::class],
+    entities = [
+        TranscriptionHistory::class,
+        TranscriptionHistoryFts::class,
+        TranscriptionJob::class,
+        TranscribedPart::class,
+    ],
     version = 21,
     exportSchema = true,
 )

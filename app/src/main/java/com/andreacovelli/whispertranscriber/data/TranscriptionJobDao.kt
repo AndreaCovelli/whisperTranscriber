@@ -642,4 +642,13 @@ interface TranscriptionJobDao {
         """,
     )
     suspend fun updateQueuedSummaryStyle(jobId: Int, queuedSummaryStyle: String, queuedSummaryCustomPrompt: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTranscribedPart(part: TranscribedPart)
+
+    @Query("SELECT * FROM transcribed_parts WHERE jobId = :jobId ORDER BY startSample")
+    suspend fun getTranscribedParts(jobId: Int): List<TranscribedPart>
+
+    @Query("DELETE FROM transcribed_parts WHERE jobId = :jobId")
+    suspend fun deleteTranscribedParts(jobId: Int)
 }

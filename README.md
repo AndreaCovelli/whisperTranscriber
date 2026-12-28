@@ -225,7 +225,8 @@ to 16 kHz mono WAV and split into balanced parts of at most 60 minutes (Gemini) 
 110 minutes (Microsoft), up to 9.5 hours in total. Each cut is placed at the quietest
 moment within two minutes of its ideal position. Parts are transcribed one at a time
 and joined in order. Speaker labels restart in each part, so diarized transcripts mark
-where each part begins. A failed part retries the whole recording.
+where each part begins. Finished parts are saved, so a retry with the same transcription
+settings converts the recording again but transcribes only the missing parts.
 
 ### Audio conversion
 

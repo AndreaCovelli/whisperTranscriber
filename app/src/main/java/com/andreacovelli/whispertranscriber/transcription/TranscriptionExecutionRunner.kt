@@ -16,6 +16,7 @@ import com.andreacovelli.whispertranscriber.background.PostTranscriptionWorkSpec
 import com.andreacovelli.whispertranscriber.background.StoredResultPublisher
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.di.IoDispatcher
+import com.andreacovelli.whispertranscriber.media.AudioChunk
 import com.andreacovelli.whispertranscriber.queue.QueueExecutionCoordinator
 import com.andreacovelli.whispertranscriber.queue.QueuedAudioStore
 import com.andreacovelli.whispertranscriber.queue.postTranscriptionWorkSpec
@@ -29,6 +30,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+
+/** Transcribes one input and passes the result to the last argument as soon as the provider returns it. */
+private typealias TranscribeInput =
+    suspend (PreparedAudioInput, ChunkPosition?, suspend (TranscriptionData) -> Unit) -> TranscriptionData
 
 private class SupersededExecutionException : Exception()
 
@@ -293,7 +298,7 @@ class TranscriptionExecutionRunner @Inject constructor(
                     }
                 },
             )
-            val transcribeInput: suspend (PreparedAudioInput, ChunkPosition?) -> TranscriptionData = { input, part ->
+            val transcribeInput: TranscribeInput = { input, part, onSuccess ->
                 runProviderTranscription(
                     jobId = jobId,
                     executionOwnerId = executionOwnerId,
@@ -303,19 +308,21 @@ class TranscriptionExecutionRunner @Inject constructor(
                     speakerDiarizationEnabled = speakerDiarizationEnabled,
                     hints = hints,
                     part = part,
+                    onSuccess = onSuccess,
                     onProgressNotification = onProgressNotification,
                 )
             }
             val result = when (val input = preparedInput) {
                 is PreparedAudioInput.Chunked -> transcribeParts(
                     jobId = jobId,
+                    executionOwnerId = executionOwnerId,
                     input = input,
                     usingMicrosoftSpeech = usingMicrosoftSpeech,
                     speakerDiarizationEnabled = speakerDiarizationEnabled,
                     transcribeInput = transcribeInput,
                 )
 
-                else -> transcribeInput(input, null)
+                else -> transcribeInput(input, null) {}
             }
             val transcript = result.copy(
                 text = result.text.ifBlank { applicationContext.getString(R.string.transcription_no_text_found) },
@@ -345,16 +352,19 @@ class TranscriptionExecutionRunner @Inject constructor(
     // Parts run one at a time so only one extracted part file exists beside the converted recording.
     private suspend fun transcribeParts(
         jobId: Int,
+        executionOwnerId: String,
         input: PreparedAudioInput.Chunked,
         usingMicrosoftSpeech: Boolean,
         speakerDiarizationEnabled: Boolean,
-        transcribeInput: suspend (PreparedAudioInput, ChunkPosition?) -> TranscriptionData,
+        transcribeInput: TranscribeInput,
     ): TranscriptionData {
         val partCount = input.chunks.size
-        val parts = input.chunks.indices.map { index ->
+        val parts = transcribeMissingParts(input.chunks, repository.getTranscribedParts(jobId)) { index, chunk ->
             val partInput = audioPreparer.preparePart(jobId, input, index, usingMicrosoftSpeech)
             try {
-                transcribeInput(partInput, ChunkPosition(index + 1, partCount))
+                transcribeInput(partInput, ChunkPosition(index + 1, partCount)) { data ->
+                    requireOwnedUpdate(repository.saveTranscribedPart(jobId, executionOwnerId, chunk, data))
+                }
             } finally {
                 partInput.tempFileToClean?.let(audioPreparer::deleteTemporaryFile)
             }
@@ -378,6 +388,7 @@ class TranscriptionExecutionRunner @Inject constructor(
         speakerDiarizationEnabled: Boolean,
         hints: TranscriptionHints,
         part: ChunkPosition?,
+        onSuccess: suspend (TranscriptionData) -> Unit,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
     ): TranscriptionData {
         val transcriber = transcriberFactory.buildTranscriber(
@@ -402,7 +413,13 @@ class TranscriptionExecutionRunner @Inject constructor(
         transcriber.transcribe().collect { result ->
             when (result) {
                 is TranscriptionResult.Loading -> reportProviderStatus(result.message)
-                is TranscriptionResult.Success -> resultData = result.data
+
+                is TranscriptionResult.Success -> {
+                    // Providers may still clean up remotely after this, so a paid result is stored first.
+                    onSuccess(result.data)
+                    resultData = result.data
+                }
+
                 is TranscriptionResult.Error -> throw result.exception
             }
         }
@@ -468,6 +485,13 @@ class TranscriptionExecutionRunner @Inject constructor(
 }
 
 internal data class ChunkPosition(val number: Int, val count: Int)
+
+/** Returns every part's transcript in order, calling [transcribe] only for parts that [saved] lacks. */
+internal suspend fun transcribeMissingParts(
+    chunks: List<AudioChunk>,
+    saved: Map<AudioChunk, TranscriptionData>,
+    transcribe: suspend (index: Int, chunk: AudioChunk) -> TranscriptionData,
+): List<TranscriptionData> = chunks.mapIndexed { index, chunk -> saved[chunk] ?: transcribe(index, chunk) }
 
 /**
  * Joins the transcripts of consecutive parts of one recording. Speaker labels restart in every part, so
