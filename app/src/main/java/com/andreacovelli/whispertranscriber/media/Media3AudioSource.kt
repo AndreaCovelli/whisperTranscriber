@@ -233,7 +233,8 @@ internal class FileRangeReader private constructor(
     private val startOffset: Long,
     val length: Long,
 ) : DataReader {
-    private val buffer = ByteBuffer.allocate(BUFFER_BYTES)
+    // Starts empty, so the first read fills it.
+    private val buffer = ByteBuffer.allocate(BUFFER_BYTES).apply { limit(0) }
     private var bufferStart = 0L
 
     var position = 0L
