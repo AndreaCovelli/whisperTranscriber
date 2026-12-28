@@ -1,6 +1,5 @@
 package com.andreacovelli.whispertranscriber
 
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.core.net.toUri
 import androidx.lifecycle.viewModelScope
 import androidx.paging.AsyncPagingDataDiffer
@@ -8,13 +7,13 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListUpdateCallback
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.history.HistoryDateSource
 import com.andreacovelli.whispertranscriber.history.HistoryExportFormat
 import com.andreacovelli.whispertranscriber.history.HistoryGroupingContext
 import com.andreacovelli.whispertranscriber.history.HistoryListRow
+import com.andreacovelli.whispertranscriber.history.HistoryPreview
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_COMPLETED
 import com.andreacovelli.whispertranscriber.ui.TextTransfer
 import com.andreacovelli.whispertranscriber.ui.history.HistoryMsg
@@ -48,14 +47,13 @@ import org.junit.runner.RunWith
 class HistoryViewModelInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val testFiles = mutableListOf<File>()
-    private val visibleItems = MutableStateFlow<List<TranscriptionHistory>?>(null)
+    private val visibleItems = MutableStateFlow<List<HistoryPreview>?>(null)
     private lateinit var settings: IsolatedSettings
     private lateinit var fixture: RepairTestFixture
     private lateinit var viewModel: HistoryViewModel
 
     // Outside runBlocking, which would otherwise wait for the never-ending collection before setUp returns.
     private val collectionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Before
     fun setUp() {
@@ -71,7 +69,8 @@ class HistoryViewModelInstrumentedTest {
             fixture.queue,
             TextTransfer(context, Dispatchers.IO),
             dates,
-            applicationScope,
+            fixture.undoableHistory,
+            Dispatchers.IO,
         )
         val differ = AsyncPagingDataDiffer(
             diffCallback = object : DiffUtil.ItemCallback<HistoryListRow>() {
@@ -90,7 +89,7 @@ class HistoryViewModelInstrumentedTest {
         differ.addOnPagesUpdatedListener {
             visibleItems.value = differ.snapshot().items
                 .filterIsInstance<HistoryListRow.Item>()
-                .map { it.history }
+                .map { it.preview }
         }
         collectionScope.launch { viewModel.pagedHistoryItems.collectLatest(differ::submitData) }
     }
@@ -100,14 +99,13 @@ class HistoryViewModelInstrumentedTest {
         collectionScope.coroutineContext.job.cancelAndJoin()
         // Join, not just cancel: an in-flight Room query would otherwise outlive the closed database.
         withContext(Dispatchers.Main) { viewModel.viewModelScope.coroutineContext.job.cancelAndJoin() }
-        applicationScope.coroutineContext.job.children.forEach { it.join() }
         fixture.close()
         settings.close()
         testFiles.forEach(File::delete)
     }
 
     @Test
-    fun deleteItem_removesOnlyThatItemAndCancelsItsLinkedJob() = runBlocking {
+    fun deleteItem_hidesItAtOnceAndDeletesItWithItsJobWhenTheUndoOfferEnds() = runBlocking {
         val removed = insertHistory("First transcript")
         val kept = insertHistory("Second transcript")
         val removedAudio = stagedAudio()
@@ -116,38 +114,31 @@ class HistoryViewModelInstrumentedTest {
         val keptJob = insertLinkedJob(kept, keptAudio)
         awaitVisible(kept, removed)
 
-        dispatch(HistoryMsg.DeleteItem(checkNotNull(history(removed))))
+        dispatch(HistoryMsg.DeleteItem(removed))
 
-        assertEquals(HistoryUiEvent.ItemDeleted(removed), awaitEvent())
         awaitVisible(kept)
         assertEquals(removed, fixture.repository.getJob(removedJob)?.historyId)
         assertTrue(removedAudio.isFile)
 
-        dispatch(HistoryMsg.FinishDeleteItem(removed))
+        fixture.undoableHistory.dismissCurrent()
+        fixture.awaitHistoryChanges()
         awaitDeleted(removedAudio)
         assertNull(fixture.repository.getJob(removedJob))
         assertEquals(kept, fixture.repository.getJob(keptJob)?.historyId)
         assertTrue(keptAudio.isFile)
+        awaitVisible(kept)
     }
 
     @Test
-    fun undoDeleteItem_restoresTheItemWithoutTouchingItsJob() = runBlocking {
+    fun undoneDeletion_showsTheItemAgain() = runBlocking {
         val item = insertHistory("Restored transcript")
-        val audio = stagedAudio()
-        val job = insertLinkedJob(item, audio)
         awaitVisible(item)
 
-        dispatch(HistoryMsg.DeleteItem(checkNotNull(history(item))))
+        dispatch(HistoryMsg.DeleteItem(item))
         awaitVisible()
-        dispatch(HistoryMsg.UndoDeleteItem(item))
-        awaitVisible(item)
+        fixture.undoableHistory.undo(checkNotNull(fixture.undoableHistory.offer.value))
 
-        // A late finish after an undo must not delete the restored item.
-        dispatch(HistoryMsg.FinishDeleteItem(item))
-        applicationScope.coroutineContext.job.children.forEach { it.join() }
-        assertEquals("Restored transcript", history(item)?.text)
-        assertEquals(item, fixture.repository.getJob(job)?.historyId)
-        assertTrue(audio.isFile)
+        awaitVisible(item)
     }
 
     @Test
@@ -166,62 +157,6 @@ class HistoryViewModelInstrumentedTest {
         awaitDeleted(firstAudio, secondAudio)
         assertNull(fixture.repository.getJob(firstJob))
         assertNull(fixture.repository.getJob(secondJob))
-    }
-
-    @Test
-    fun clearTranscriptAndSummary_clearOnlyTheSelectedField() = runBlocking {
-        val transcriptCleared = insertHistory("Transcript one", summary = "Summary one")
-        val summaryCleared = insertHistory("Transcript two", summary = "Summary two")
-
-        dispatch(HistoryMsg.ClearTranscript(checkNotNull(history(transcriptCleared))))
-        dispatch(HistoryMsg.ClearSummary(checkNotNull(history(summaryCleared))))
-
-        val items = withTimeout(TIMEOUT_MILLIS) {
-            visibleItems.first { items ->
-                items?.find { it.id == transcriptCleared }?.text == "" &&
-                    items.find { it.id == summaryCleared }?.summary == ""
-            }
-        }.orEmpty()
-        assertEquals("Summary one", items.single { it.id == transcriptCleared }.summary)
-        assertEquals("Transcript two", items.single { it.id == summaryCleared }.text)
-    }
-
-    @Test
-    fun editTranscript_savesTheTrimmedDraftAndReindexesSearch() = runBlocking {
-        val edited = insertHistory("Teh quarterly revue", summary = "Kept summary")
-        awaitVisible(edited)
-
-        dispatch(HistoryMsg.EditTranscript(checkNotNull(history(edited))))
-        val editor = checkNotNull(viewModel.transcriptEditor.value)
-        assertEquals("Teh quarterly revue", editor.text.text.toString())
-        assertTrue(editor.hasSummary)
-        withContext(Dispatchers.Main) { editor.text.setTextAndPlaceCursorAtEnd("  The quarterly review\n") }
-        dispatch(HistoryMsg.SaveTranscriptEdit)
-
-        assertEquals(HistoryUiEvent.Toast(R.string.history_transcript_updated), awaitEvent())
-        assertNull(viewModel.transcriptEditor.value)
-        assertEquals("The quarterly review", history(edited)?.text)
-        assertEquals("Kept summary", history(edited)?.summary)
-        dispatch(HistoryMsg.SetSearchQuery("review"))
-        awaitVisible(edited)
-        dispatch(HistoryMsg.SetSearchQuery("revue"))
-        awaitVisible()
-    }
-
-    @Test
-    fun editTranscript_keepsTheOriginalWhenCancelledOrBlank() = runBlocking {
-        val item = insertHistory("Original transcript")
-
-        dispatch(HistoryMsg.EditTranscript(checkNotNull(history(item))))
-        withContext(Dispatchers.Main) {
-            checkNotNull(viewModel.transcriptEditor.value).text.setTextAndPlaceCursorAtEnd("   ")
-        }
-        dispatch(HistoryMsg.SaveTranscriptEdit)
-        assertTrue(viewModel.transcriptEditor.value != null)
-
-        dispatch(HistoryMsg.CancelTranscriptEdit)
-        assertNull(viewModel.transcriptEditor.value)
-        assertEquals("Original transcript", history(item)?.text)
     }
 
     @Test
@@ -299,19 +234,19 @@ class HistoryViewModelInstrumentedTest {
     }
 
     @Test
-    fun saveContent_writesTheChosenFieldAndReportsUnavailableDestinations() = runBlocking {
-        val id = insertHistory("Transcript", summary = "Summary to save")
-        val destination = File.createTempFile("history-save-test-", ".txt", context.cacheDir).also(testFiles::add)
+    fun searchResults_showAndMarkTheMatchedPart() = runBlocking {
+        val item = insertHistory("Opening words. ".repeat(100) + "The café budget was approved.")
+        awaitVisible(item)
+        assertEquals(item, visibleItems.value?.single()?.id)
 
-        dispatch(HistoryMsg.SaveContent(id, HistoryContentField.SUMMARY, destination.toUri()))
+        dispatch(HistoryMsg.SetSearchQuery("cafe"))
 
-        assertEquals(HistoryUiEvent.Toast(R.string.text_save_success), awaitEvent())
-        assertEquals("Summary to save", destination.readText())
-
-        val unavailable = "content://${context.packageName}.missing-provider/save.txt".toUri()
-        dispatch(HistoryMsg.SaveContent(id, HistoryContentField.TRANSCRIPT, unavailable))
-
-        assertEquals(HistoryUiEvent.Toast(R.string.text_save_failed), awaitEvent())
+        val preview = withTimeout(TIMEOUT_MILLIS) {
+            visibleItems.first { items -> items?.singleOrNull()?.transcript?.matches?.isNotEmpty() == true }
+        }?.single()?.transcript
+        val shown = checkNotNull(preview)
+        assertEquals("café", shown.text.substring(shown.matches.single()))
+        assertTrue(shown.text.startsWith("…"))
     }
 
     private suspend fun dispatch(msg: HistoryMsg) = withContext(Dispatchers.Main) { viewModel.dispatch(msg) }
@@ -322,8 +257,6 @@ class HistoryViewModelInstrumentedTest {
     private suspend fun awaitVisible(vararg ids: Int) {
         withTimeout(TIMEOUT_MILLIS) { visibleItems.first { items -> items?.map { it.id } == ids.toList() } }
     }
-
-    private suspend fun history(id: Int): TranscriptionHistory? = fixture.db.transcriptionHistoryDao().getById(id)
 
     private var nextTimestamp = 1_000L
 

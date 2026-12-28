@@ -49,11 +49,11 @@ The app uses:
   - `security/`: Keystore encryption and sensitive-key helpers.
   - `services/`: queue, validation, and summarization services used by ViewModels.
   - `settings/`: provider settings and encrypted API-key persistence.
-  - `summary/`: provider-facing summarization repository.
+  - `summary/`: summary styles, and claims and results of summary attempts.
   - `transcription/`: providers, MIME rules, execution runner, status constants,
     and transcription persistence.
   - `ui/components/`: reusable Compose components.
-  - `ui/main/`, `ui/settings/`, and `ui/history/`: ViewModels, messages, reducers,
+  - `ui/main/`, `ui/settings/`, `ui/history/`, and `ui/reader/`: ViewModels, messages, reducers,
     and UI models.
   - `ui/screens/`: screen composition and navigation-level callbacks.
   - `ui/theme/`: Material 3 theme definitions.
@@ -78,7 +78,7 @@ The app uses:
 - The project requires JDK 21 through `kotlin.jvmToolchain(21)`. `mise.toml` pins the exact
   version for CI and local builds, and Gradle never downloads one.
 - The app currently has `minSdk = 34`, `targetSdk = 36`, and `compileSdk` 37.1.
-- The current Room database schema version is 22.
+- The current Room database schema version is 23.
 - Android instrumentation work needs an installed Android SDK and the appropriate
   emulator system image.
 - On Windows, Android Studio's bundled JBR is commonly located at:

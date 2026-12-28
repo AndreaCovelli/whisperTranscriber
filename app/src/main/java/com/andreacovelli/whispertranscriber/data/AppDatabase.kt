@@ -12,14 +12,15 @@ import androidx.room.migration.Migration
         TranscriptionHistoryFts::class,
         TranscriptionJob::class,
         TranscribedPart::class,
+        SummaryAttempt::class,
     ],
-    version = 22,
+    version = 23,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transcriptionHistoryDao(): TranscriptionHistoryDao
     abstract fun transcriptionJobDao(): TranscriptionJobDao
-    abstract fun transcriptionJobSummarizationDao(): TranscriptionJobSummarizationDao
+    abstract fun summaryAttemptDao(): SummaryAttemptDao
 
     companion object {
         private const val DATABASE_NAME = "transcription_database"

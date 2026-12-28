@@ -159,7 +159,9 @@ class RecordingImporterInstrumentedTest {
         assertTrue(jobs().isEmpty())
     }
 
-    private suspend fun jobs(): List<TranscriptionJob> = fixture.db.transcriptionJobDao().getAllJobs().first()
+    private suspend fun jobs(): List<TranscriptionJob> = fixture.db.transcriptionJobDao().getAllJobs().first().map {
+        it.job
+    }
 
     private companion object {
         const val SAMPLE_RATE = 48_000

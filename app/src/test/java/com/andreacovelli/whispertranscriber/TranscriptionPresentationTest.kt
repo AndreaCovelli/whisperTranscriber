@@ -14,9 +14,7 @@ import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_CLEARED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_COMPLETED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_ERROR
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
-import com.andreacovelli.whispertranscriber.transcription.SUMMARY_STATUS_SUMMARIZING
 import com.andreacovelli.whispertranscriber.transcription.displayJobStatus
-import com.andreacovelli.whispertranscriber.transcription.displaySummaryStatus
 import com.andreacovelli.whispertranscriber.transcription.hasSpeakerLabels
 import com.andreacovelli.whispertranscriber.transcription.isMicrosoftSpeechUploadSizeSupported
 import com.andreacovelli.whispertranscriber.transcription.parseMicrosoftSpeechDiarizedTranscriptText
@@ -27,7 +25,6 @@ import com.andreacovelli.whispertranscriber.transcription.resolveMicrosoftSpeech
 import com.andreacovelli.whispertranscriber.ui.components.configuredCustomModelLabel
 import com.andreacovelli.whispertranscriber.ui.components.providerFamilyLabel
 import com.andreacovelli.whispertranscriber.ui.components.providerFamilyLabelForModel
-import com.andreacovelli.whispertranscriber.ui.components.shouldShowStopAction
 import com.andreacovelli.whispertranscriber.ui.main.TranscriptionJobState
 import com.andreacovelli.whispertranscriber.ui.screens.BatchProgressState
 import com.andreacovelli.whispertranscriber.ui.screens.buildBatchProgressState
@@ -233,37 +230,10 @@ class TranscriptionPresentationTest {
     }
 
     @Test
-    fun shouldShowStopAction_returnsFalseForClearedJobWithoutTranscript() {
-        assertEquals(
-            false,
-            testUiJob(
-                id = 1,
-                batchId = "",
-                status = JOB_STATUS_CLEARED,
-                transcript = "",
-            ).shouldShowStopAction(),
-        )
-    }
-
-    @Test
-    fun shouldShowStopAction_returnsFalseForIdleBlankJob() {
-        assertEquals(
-            false,
-            testUiJob(
-                id = 1,
-                batchId = "",
-                status = JOB_STATUS_COMPLETED,
-                transcript = "",
-            ).shouldShowStopAction(),
-        )
-    }
-
-    @Test
     fun displayStatusHelpers_mapInternalStatusesToDisplayLabels() {
         assertEquals(R.string.job_status_cleared, displayJobStatus(JOB_STATUS_CLEARED))
         assertEquals(R.string.job_status_error, displayJobStatus(JOB_STATUS_ERROR))
         assertEquals(R.string.job_status_cancelled, displayJobStatus(JOB_STATUS_CANCELLED))
-        assertEquals(R.string.summary_status_summarizing, displaySummaryStatus(SUMMARY_STATUS_SUMMARIZING))
         assertNull(displayJobStatus("Transcribing audio"))
     }
 
@@ -564,7 +534,6 @@ class TranscriptionPresentationTest {
         batchId: String,
         status: String,
         isRunning: Boolean = false,
-        transcript: String = "Transcript",
     ) = TranscriptionJobState(
         id = id,
         timestamp = timestamp,
@@ -572,6 +541,5 @@ class TranscriptionPresentationTest {
         batchId = batchId,
         status = status,
         isRunning = isRunning,
-        transcript = transcript,
     )
 }

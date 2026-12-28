@@ -121,7 +121,7 @@ class TranscriptionQueueRunnerInstrumentedTest {
             }
         }
         fixture.db.transcriptionJobDao().getAllJobs().first { jobs ->
-            jobs.single { it.id == retried }.status == JOB_STATUS_RETRY_SCHEDULED
+            jobs.map { it.job }.single { it.id == retried }.status == JOB_STATUS_RETRY_SCHEDULED
         }
         assertEquals(1, fixture.repository.getJob(retried)?.retryCount)
         assertFalse(next in started)

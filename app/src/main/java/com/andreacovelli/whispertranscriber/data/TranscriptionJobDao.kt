@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_CANCELLED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_CLEARED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_COMPLETED
@@ -11,8 +12,6 @@ import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_ERROR
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_RETRY_SCHEDULED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_RUNNING
-import com.andreacovelli.whispertranscriber.transcription.SUMMARY_STATUS_CANCELLED
-import com.andreacovelli.whispertranscriber.transcription.SUMMARY_STATUS_SUMMARIZING
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -40,10 +39,7 @@ interface TranscriptionJobDao {
     @Query(
         """
         UPDATE active_jobs
-        SET transcript = '',
-            language = '',
-            model = '',
-            historyId = :historyId,
+        SET historyId = :historyId,
             progress = 1,
             status = '$JOB_STATUS_COMPLETED',
             error = NULL,
@@ -120,17 +116,7 @@ interface TranscriptionJobDao {
         UPDATE active_jobs
         SET isRunning = 0,
             executionOwnerId = '',
-            status = '$JOB_STATUS_QUEUED',
-            isSummarizing = 0,
-            summaryAttemptId = '',
-            summaryStatus = CASE
-                WHEN isSummarizing = 1 THEN '$SUMMARY_STATUS_CANCELLED'
-                ELSE summaryStatus
-            END,
-            autoSummaryAttempted = CASE
-                WHEN isSummarizing = 1 THEN 0
-                ELSE autoSummaryAttempted
-            END
+            status = '$JOB_STATUS_QUEUED'
         WHERE id = :id
           AND isRunning = 1
           AND executionOwnerId = :ownerId
@@ -159,17 +145,7 @@ interface TranscriptionJobDao {
         UPDATE active_jobs
         SET isRunning = 0,
             executionOwnerId = '',
-            status = '$JOB_STATUS_QUEUED',
-            isSummarizing = 0,
-            summaryAttemptId = '',
-            summaryStatus = CASE
-                WHEN isSummarizing = 1 THEN '$SUMMARY_STATUS_CANCELLED'
-                ELSE summaryStatus
-            END,
-            autoSummaryAttempted = CASE
-                WHEN isSummarizing = 1 THEN 0
-                ELSE autoSummaryAttempted
-            END
+            status = '$JOB_STATUS_QUEUED'
         WHERE id = :id
           AND executionOwnerId = :ownerId
           AND (isRunning = 1 OR status = '$JOB_STATUS_RETRY_SCHEDULED')
@@ -177,41 +153,50 @@ interface TranscriptionJobDao {
     )
     suspend fun requeueOrphanedExecution(id: Int, ownerId: String): Int
 
+    /** Marks jobs whose transcript was cleared; their result is no longer published. */
     @Query(
         """
         UPDATE active_jobs
-        SET transcript = '',
-            error = NULL,
-            summaryError = NULL,
+        SET error = NULL,
             progress = 0,
             status = '$JOB_STATUS_CLEARED',
             executionOwnerId = '',
-            summaryAttemptId = '',
             isRunning = 0,
-            isSummarizing = 0,
             autoSummaryAttempted = 1,
             notifyResult = 0,
-            summaryStatus = CASE WHEN summaryStatus = '$SUMMARY_STATUS_SUMMARIZING'
-                THEN '$SUMMARY_STATUS_CANCELLED' ELSE summaryStatus END,
             finishedAt = :finishedAt
-        WHERE id = :id
+        WHERE historyId = :historyId
         """,
     )
-    suspend fun clearTranscriptionResult(id: Int, finishedAt: Long): Int
+    suspend fun markTranscriptCleared(historyId: Int, finishedAt: Long): Int
 
     @Query(
         """
-        UPDATE active_jobs SET summary = '', summaryProviderName = '', summaryModel = '',
-            summaryStatus = '', summaryError = NULL, summaryAttemptId = '',
-            autoSummaryAttempted = 1, isSummarizing = 0, isRunning = 0, executionOwnerId = '',
+        UPDATE active_jobs
+        SET status = '$JOB_STATUS_COMPLETED',
+            progress = 1
+        WHERE historyId = :historyId
+          AND status = '$JOB_STATUS_CLEARED'
+        """,
+    )
+    suspend fun markTranscriptRestored(historyId: Int): Int
+
+    /** Ends jobs whose summary was cleared, including one still summarizing; their result is no longer published. */
+    @Query(
+        """
+        UPDATE active_jobs
+        SET autoSummaryAttempted = 1,
+            isRunning = 0,
+            executionOwnerId = '',
             notifyResult = 0,
             status = CASE WHEN status = '$JOB_STATUS_CLEARED' THEN status ELSE '$JOB_STATUS_COMPLETED' END,
             finishedAt = :finishedAt
-        WHERE id = :id
+        WHERE historyId = :historyId
         """,
     )
-    suspend fun clearSummaryResult(id: Int, finishedAt: Long): Int
+    suspend fun markSummaryCleared(historyId: Int, finishedAt: Long): Int
 
+    @Transaction
     @Query(
         """
         WITH recent_terminal AS (
@@ -224,65 +209,23 @@ interface TranscriptionJobDao {
                 '$JOB_STATUS_CLEARED'
             )
               AND isRunning = 0
-              AND isSummarizing = 0
             ORDER BY finishedAt DESC, id DESC
             LIMIT 100
         )
-        SELECT
-            j.id,
-            j.uri,
-            j.displayName,
-            j.sourceMimeType,
-            j.stagedFilePath,
-            j.providerName,
-            j.requestedModel,
-            j.summarizeAfterTranscription,
-            j.notifyResult,
-            j.queuedSummarizerProviderName,
-            j.queuedSummarizerCustomModelName,
-            j.queuedSummaryStyle,
-            j.queuedSummaryCustomPrompt,
-            j.status,
-            j.statusMessage,
-            j.progress,
-            COALESCE(h.text, j.transcript) AS transcript,
-            COALESCE(h.language, j.language) AS language,
-            COALESCE(h.model, j.model) AS model,
-            COALESCE(h.summary, j.summary) AS summary,
-            COALESCE(h.summaryProviderName, j.summaryProviderName) AS summaryProviderName,
-            COALESCE(h.summaryModel, j.summaryModel) AS summaryModel,
-            j.summaryStatus,
-            j.error,
-            j.summaryError,
-            j.isRunning,
-            j.isSummarizing,
-            j.autoSummaryAttempted,
-            j.executionOwnerId,
-            j.summaryAttemptId,
-            j.retryCount,
-            j.batchId,
-            j.speakerDiarizationEnabled,
-            j.languageHint,
-            j.vocabulary,
-            j.cleanTranscriptEnabled,
-            j.historyId,
-            j.timestamp,
-            j.finishedAt
-        FROM active_jobs AS j
-        LEFT JOIN transcription_history AS h ON h.id = j.historyId
-        WHERE j.status NOT IN (
+        SELECT *
+        FROM active_jobs
+        WHERE status NOT IN (
             '$JOB_STATUS_COMPLETED',
             '$JOB_STATUS_ERROR',
             '$JOB_STATUS_CANCELLED',
             '$JOB_STATUS_CLEARED'
         )
-           OR j.isRunning = 1
-           OR j.isSummarizing = 1
-           OR j.id IN (SELECT id FROM recent_terminal)
-        ORDER BY j.timestamp ASC, j.id ASC
+           OR isRunning = 1
+           OR id IN (SELECT id FROM recent_terminal)
+        ORDER BY timestamp ASC, id ASC
         """,
     )
-    fun getAllJobs(): Flow<List<TranscriptionJob>>
+    fun getAllJobs(): Flow<List<JobWithResult>>
 
     @Query("SELECT * FROM active_jobs WHERE id = :id")
     suspend fun getJobById(id: Int): TranscriptionJob?
@@ -290,34 +233,23 @@ interface TranscriptionJobDao {
     @Query("SELECT EXISTS(SELECT 1 FROM active_jobs WHERE uri = :uri)")
     suspend fun existsWithUri(uri: String): Boolean
 
-    @Query("SELECT historyId FROM active_jobs WHERE id = :jobId")
-    suspend fun getHistoryIdByJobId(jobId: Int): Int?
-
     @Query("SELECT id AS jobId, stagedFilePath FROM active_jobs WHERE historyId = :historyId")
     suspend fun getJobCleanupByHistoryId(historyId: Int): List<HistoryJobCleanup>
 
+    /** The unfinished job of a saved transcript, which may still summarize it automatically. */
     @Query(
         """
-        SELECT id FROM active_jobs
+        SELECT *
+        FROM active_jobs
         WHERE historyId = :historyId
-          AND summaryAttemptId != ''
-          AND isRunning = 0
+          AND (isRunning = 1 OR status IN ('$JOB_STATUS_QUEUED', '$JOB_STATUS_RETRY_SCHEDULED'))
+        LIMIT 1
         """,
     )
-    suspend fun getManualSummaryJobIdsByHistoryId(historyId: Int): List<Int>
+    suspend fun getUnfinishedJobByHistoryId(historyId: Int): TranscriptionJob?
 
-    @Query(
-        """
-        UPDATE active_jobs
-        SET isSummarizing = 0,
-            summaryStatus = '$SUMMARY_STATUS_CANCELLED',
-            summaryError = NULL,
-            summaryAttemptId = ''
-        WHERE historyId = :historyId
-          AND summaryAttemptId != ''
-        """,
-    )
-    suspend fun cancelSummarizationByHistoryId(historyId: Int): Int
+    @Query("UPDATE active_jobs SET autoSummaryAttempted = 1 WHERE historyId = :historyId")
+    suspend fun markAutoSummaryAttempted(historyId: Int): Int
 
     @Query("SELECT id AS jobId, stagedFilePath FROM active_jobs WHERE historyId IS NOT NULL")
     suspend fun getAllHistoryLinkedJobCleanup(): List<HistoryJobCleanup>
@@ -354,7 +286,6 @@ interface TranscriptionJobDao {
             '$JOB_STATUS_CLEARED'
         )
            OR isRunning = 1
-           OR isSummarizing = 1
         """,
     )
     suspend fun countNonterminalJobs(): Int
@@ -379,20 +310,10 @@ interface TranscriptionJobDao {
         UPDATE active_jobs
         SET status = '$JOB_STATUS_QUEUED',
             progress = 0,
-            transcript = '',
-            language = '',
-            model = '',
-            summary = '',
-            summaryProviderName = '',
-            summaryModel = '',
-            summaryStatus = '',
             error = NULL,
-            summaryError = NULL,
             isRunning = 0,
-            isSummarizing = 0,
             autoSummaryAttempted = 0,
             executionOwnerId = '',
-            summaryAttemptId = '',
             retryCount = 0,
             finishedAt = 0,
             historyId = NULL,
@@ -408,7 +329,7 @@ interface TranscriptionJobDao {
             cleanTranscriptEnabled = :cleanTranscriptEnabled
         WHERE id = :jobId
           AND status IN ('$JOB_STATUS_ERROR', '$JOB_STATUS_CANCELLED')
-          AND isRunning = 0 AND isSummarizing = 0
+          AND isRunning = 0
         """,
     )
     suspend fun retryById(
@@ -425,6 +346,7 @@ interface TranscriptionJobDao {
         cleanTranscriptEnabled: Boolean,
     ): Int
 
+    /** Finished files that "Clear completed" removes; failed ones that still hold audio stay for a retry. */
     @Query(
         """
         SELECT *
@@ -436,7 +358,7 @@ interface TranscriptionJobDao {
             '$JOB_STATUS_CLEARED'
         )
           AND isRunning = 0
-          AND isSummarizing = 0
+          AND (historyId IS NOT NULL OR COALESCE(stagedFilePath, '') = '')
         """,
     )
     suspend fun getCompletedJobs(): List<TranscriptionJob>
@@ -454,7 +376,6 @@ interface TranscriptionJobDao {
               '$JOB_STATUS_CLEARED'
           )
           AND isRunning = 0
-          AND isSummarizing = 0
         """,
     )
     suspend fun getExpiredTerminalJobs(cutoff: Long): List<TranscriptionJob>
@@ -464,42 +385,9 @@ interface TranscriptionJobDao {
         DELETE FROM active_jobs
         WHERE id = :jobId
           AND executionOwnerId = ''
-          AND summaryAttemptId = ''
         """,
     )
     suspend fun deleteById(jobId: Int): Int
-
-    @Query(
-        """
-        UPDATE active_jobs
-        SET executionOwnerId = '',
-            summaryAttemptId = '',
-            isRunning = 0,
-            isSummarizing = 0,
-            summaryStatus = CASE
-                WHEN summaryStatus = '$SUMMARY_STATUS_SUMMARIZING' THEN '$SUMMARY_STATUS_CANCELLED'
-                ELSE summaryStatus
-            END
-        WHERE historyId = :historyId
-        """,
-    )
-    suspend fun invalidateOwnersByHistoryId(historyId: Int): Int
-
-    @Query(
-        """
-        UPDATE active_jobs
-        SET executionOwnerId = '',
-            summaryAttemptId = '',
-            isRunning = 0,
-            isSummarizing = 0,
-            summaryStatus = CASE
-                WHEN summaryStatus = '$SUMMARY_STATUS_SUMMARIZING' THEN '$SUMMARY_STATUS_CANCELLED'
-                ELSE summaryStatus
-            END
-        WHERE historyId IS NOT NULL
-        """,
-    )
-    suspend fun invalidateAllHistoryLinkedOwners(): Int
 
     @Query(
         """
@@ -528,9 +416,7 @@ interface TranscriptionJobDao {
               '$JOB_STATUS_CLEARED'
           )
           AND isRunning = 0
-          AND isSummarizing = 0
           AND executionOwnerId = ''
-          AND summaryAttemptId = ''
         """,
     )
     suspend fun deleteCompletedByIds(jobIds: List<Int>): Int
@@ -539,9 +425,7 @@ interface TranscriptionJobDao {
         """
         UPDATE active_jobs
         SET executionOwnerId = '',
-            summaryAttemptId = '',
-            isRunning = 0,
-            isSummarizing = 0
+            isRunning = 0
         WHERE id = :jobId
         """,
     )
@@ -550,30 +434,9 @@ interface TranscriptionJobDao {
     @Query(
         """
         UPDATE active_jobs
-        SET isSummarizing = 0,
-            summaryAttemptId = '',
-            summaryStatus = '$SUMMARY_STATUS_CANCELLED',
-            autoSummaryAttempted = 0
-        WHERE isSummarizing = 1
-          AND isRunning = 0
-          AND summaryAttemptId != ''
-          AND summaryAttemptId NOT LIKE :sessionPrefix || '%'
-        """,
-    )
-    suspend fun cancelOrphanedUiSummaries(sessionPrefix: String): Int
-
-    @Query(
-        """
-        UPDATE active_jobs
         SET executionOwnerId = '',
-            summaryAttemptId = '',
             isRunning = 0,
-            isSummarizing = 0,
             status = CASE WHEN historyId IS NULL THEN '$JOB_STATUS_CANCELLED' ELSE '$JOB_STATUS_COMPLETED' END,
-            summaryStatus = CASE
-                WHEN summaryStatus = '$SUMMARY_STATUS_SUMMARIZING' THEN '$SUMMARY_STATUS_CANCELLED'
-                ELSE summaryStatus
-            END,
             error = CASE WHEN historyId IS NULL THEN :cancelledMessage ELSE NULL END,
             finishedAt = :finishedAt
         WHERE id = :jobId
@@ -593,7 +456,6 @@ interface TranscriptionJobDao {
               '$JOB_STATUS_CLEARED'
           )
           AND isRunning = 0
-          AND isSummarizing = 0
         """,
     )
     suspend fun deleteExpiredTerminalJobs(cutoff: Long): Int
@@ -611,13 +473,12 @@ interface TranscriptionJobDao {
                   '$JOB_STATUS_CANCELLED'
               )
               OR isRunning = 1
-              OR isSummarizing = 1
           )
         """,
     )
     suspend fun getReferencedStagedFilePaths(): List<String>
 
-    /** Rewrites the post-transcription summary choice of jobs that have not reached summarization. */
+    /** Rewrites the post-transcription summary choice of jobs whose automatic summary has not concluded. */
     @Query(
         """
         UPDATE active_jobs
@@ -626,7 +487,7 @@ interface TranscriptionJobDao {
             queuedSummarizerCustomModelName = :queuedSummarizerCustomModelName,
             queuedSummaryStyle = :queuedSummaryStyle,
             queuedSummaryCustomPrompt = :queuedSummaryCustomPrompt
-        WHERE isSummarizing = 0
+        WHERE autoSummaryAttempted = 0
           AND (historyId IS NULL OR isRunning = 1)
         """,
     )

@@ -7,7 +7,6 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -18,14 +17,12 @@ import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
 import com.andreacovelli.whispertranscriber.history.HistoryDateSource
 import com.andreacovelli.whispertranscriber.history.HistoryGroupingContext
 import com.andreacovelli.whispertranscriber.ui.TextTransfer
-import com.andreacovelli.whispertranscriber.ui.components.TRANSCRIPT_EDIT_FIELD_TAG
 import com.andreacovelli.whispertranscriber.ui.history.HistoryViewModel
+import com.andreacovelli.whispertranscriber.ui.reader.HistoryUndoViewModel
 import com.andreacovelli.whispertranscriber.ui.screens.HistoryScreen
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
@@ -48,7 +45,6 @@ class HistoryScreenInstrumentedTest {
     private lateinit var settings: IsolatedSettings
     private lateinit var fixture: RepairTestFixture
     private lateinit var viewModel: HistoryViewModel
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Before
     fun setUp() {
@@ -65,7 +61,8 @@ class HistoryScreenInstrumentedTest {
                 fixture.queue,
                 TextTransfer(context, Dispatchers.IO),
                 dates,
-                applicationScope,
+                fixture.undoableHistory,
+                Dispatchers.IO,
             )
     }
 
@@ -74,7 +71,6 @@ class HistoryScreenInstrumentedTest {
         // Join, not just cancel: an in-flight Room query would otherwise outlive the closed database.
         runBlocking {
             withContext(Dispatchers.Main) { viewModel.viewModelScope.coroutineContext.job.cancelAndJoin() }
-            applicationScope.coroutineContext.job.children.forEach { it.join() }
         }
         fixture.close()
         settings.close()
@@ -123,21 +119,6 @@ class HistoryScreenInstrumentedTest {
         composeRule.onNodeWithText(dialogTitle).assertDoesNotExist()
         composeRule.onNodeWithContentDescription(deleteAll).assertDoesNotExist()
         assertFalse(runBlocking { fixture.history.hasHistory() })
-    }
-
-    @Test
-    fun editTranscriptDialog_savesTheCorrectedTranscript() {
-        insertHistory("Transcript with a typpo")
-        setHistoryScreen()
-        awaitText("Transcript with a typpo")
-
-        composeRule.onNodeWithText(context.getString(R.string.history_edit_transcript)).performClick()
-        composeRule.onNodeWithTag(TRANSCRIPT_EDIT_FIELD_TAG).performTextReplacement("Transcript with a typo")
-        composeRule.onNodeWithText(context.getString(R.string.history_edit_transcript_save)).performClick()
-
-        awaitText("Transcript with a typo")
-        composeRule.onNodeWithTag(TRANSCRIPT_EDIT_FIELD_TAG).assertDoesNotExist()
-        awaitGone("typpo")
     }
 
     @Test
@@ -195,9 +176,10 @@ class HistoryScreenInstrumentedTest {
     }
 
     private fun setHistoryScreen() {
+        val undoViewModel = HistoryUndoViewModel(fixture.undoableHistory)
         composeRule.setContent {
             MaterialTheme {
-                HistoryScreen(historyViewModel = viewModel, onNavigateBack = {})
+                HistoryScreen(undoViewModel, onNavigateBack = {}, historyViewModel = viewModel)
             }
         }
     }
@@ -223,7 +205,7 @@ class HistoryScreenInstrumentedTest {
     private companion object {
         const val TIMEOUT_MILLIS = 10_000L
 
-        // A short snackbar stays up for four seconds, or longer when accessibility services ask for it.
+        // The undo offer stays up for ten seconds, or longer when accessibility services ask for it.
         const val UNDO_TIMEOUT_MILLIS = 30_000L
     }
 }

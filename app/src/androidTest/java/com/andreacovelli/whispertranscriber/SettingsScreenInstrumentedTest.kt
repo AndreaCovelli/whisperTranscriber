@@ -12,6 +12,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -171,6 +172,18 @@ class SettingsScreenInstrumentedTest {
             .performClick()
 
         composeRule.runOnIdle { assertEquals(listOf(SettingsMsg.SetCleanTranscript(true)), messages) }
+    }
+
+    @Test
+    fun confirmFileRemoval_isOnAndCanBeTurnedOff() {
+        setSettings(SettingsUiState())
+
+        composeRule.onNodeWithContentDescription(context.getString(R.string.settings_confirm_file_removal))
+            .performScrollTo()
+            .assertIsOn()
+            .performClick()
+
+        composeRule.runOnIdle { assertEquals(listOf(SettingsMsg.SetConfirmFileRemoval(false)), messages) }
     }
 
     @Test

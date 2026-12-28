@@ -2,7 +2,6 @@ package com.andreacovelli.whispertranscriber
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.media.AudioChunk
 import com.andreacovelli.whispertranscriber.queue.RetryResult
@@ -83,10 +82,6 @@ class TranscribedPartsInstrumentedTest {
         )
         assertTrue(savedParts(completed).isEmpty())
         fixture.repository.markRunningAsCompleted(completed, OWNER)
-
-        val cleared = jobWithSavedParts()
-        fixture.repository.clearJobContent(cleared, HistoryContentField.TRANSCRIPT)
-        assertTrue(savedParts(cleared).isEmpty())
 
         val deleted = jobWithSavedParts()
         fixture.repository.deleteJob(deleted)

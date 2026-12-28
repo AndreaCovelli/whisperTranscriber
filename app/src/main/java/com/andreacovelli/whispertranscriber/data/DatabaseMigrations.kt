@@ -310,6 +310,107 @@ private val MIGRATION_21_22 = object : Migration(21, 22) {
     }
 }
 
+// A job no longer copies its result: the transcript and summary belong to history, and summary attempts have
+// their own table keyed by the history row.
+private val MIGRATION_22_23 = object : Migration(22, 23) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val addedResults = moveJobOnlyResultsToHistory(db)
+        val addedSummaries = moveJobOnlySummariesToHistory(db)
+        // Room removes the triggers that keep the search index current while it migrates.
+        if (addedResults + addedSummaries > 0) {
+            db.execSQL("INSERT INTO transcription_history_fts(transcription_history_fts) VALUES('rebuild')")
+        }
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS summary_attempts (
+                historyId INTEGER NOT NULL,
+                attemptId TEXT NOT NULL,
+                error TEXT,
+                PRIMARY KEY(historyId),
+                FOREIGN KEY(historyId) REFERENCES transcription_history(id) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            INSERT OR REPLACE INTO summary_attempts(historyId, attemptId, error)
+            SELECT historyId, '', summaryError
+            FROM active_jobs
+            WHERE summaryStatus = '$SUMMARY_STATUS_ERROR'
+              AND summaryError IS NOT NULL
+              AND historyId IN (SELECT id FROM transcription_history)
+            """.trimIndent(),
+        )
+        // The attempt flag now means the attempt concluded, so an interrupted summary must run again.
+        db.execSQL("UPDATE active_jobs SET autoSummaryAttempted = 0 WHERE isSummarizing = 1")
+        listOf(
+            "transcript",
+            "language",
+            "model",
+            "summary",
+            "summaryProviderName",
+            "summaryModel",
+            "summaryStatus",
+            "summaryError",
+            "isSummarizing",
+            "summaryAttemptId",
+        ).forEach { column -> db.execSQL("ALTER TABLE active_jobs DROP COLUMN $column") }
+    }
+
+    /** Early versions could keep a transcript and summary only on the job row. */
+    private fun moveJobOnlyResultsToHistory(db: SupportSQLiteDatabase): Int {
+        val results = db.query(
+            """
+            SELECT id, transcript, language, model, summary, summaryProviderName, summaryModel, displayName,
+                timestamp, providerName
+            FROM active_jobs
+            WHERE (transcript != '' OR summary != '')
+              AND (historyId IS NULL OR historyId NOT IN (SELECT id FROM transcription_history))
+            """.trimIndent(),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val values = ContentValues().apply {
+                        put("text", cursor.getString(1))
+                        put("language", cursor.getString(2))
+                        put("model", cursor.getString(3))
+                        put("summary", cursor.getString(4))
+                        put("summaryProviderName", cursor.getString(5))
+                        put("summaryModel", cursor.getString(6))
+                        put("displayName", cursor.getString(7))
+                        put("timestamp", cursor.getLong(8))
+                        put("providerName", cursor.getString(9))
+                        put("durationMs", 0)
+                        put("sourceSizeBytes", 0)
+                        put("speakerLabels", 0)
+                    }
+                    add(cursor.getInt(0) to values)
+                }
+            }
+        }
+        results.forEach { (jobId, values) ->
+            val historyId = db.insert("transcription_history", SQLiteDatabase.CONFLICT_ABORT, values)
+            db.execSQL("UPDATE active_jobs SET historyId = ? WHERE id = ?", arrayOf<Any>(historyId, jobId))
+        }
+        return results.size
+    }
+
+    /** Early versions saved a summary to the job first, so an interruption could keep it out of history. */
+    private fun moveJobOnlySummariesToHistory(db: SupportSQLiteDatabase): Int = db.compileStatement(
+        """
+        UPDATE transcription_history
+        SET (summary, summaryProviderName, summaryModel) = (
+            SELECT summary, summaryProviderName, summaryModel
+            FROM active_jobs
+            WHERE historyId = transcription_history.id AND summary != ''
+            LIMIT 1
+        )
+        WHERE summary = ''
+          AND id IN (SELECT historyId FROM active_jobs WHERE summary != '')
+        """.trimIndent(),
+    ).use { it.executeUpdateDelete() }
+}
+
 internal val DATABASE_MIGRATIONS = arrayOf(
     MIGRATION_1_2,
     MIGRATION_2_3,
@@ -332,4 +433,5 @@ internal val DATABASE_MIGRATIONS = arrayOf(
     MIGRATION_19_20,
     MIGRATION_20_21,
     MIGRATION_21_22,
+    MIGRATION_22_23,
 )

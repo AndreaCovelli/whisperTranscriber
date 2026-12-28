@@ -126,6 +126,7 @@ class ApiKeyManager @Inject constructor(
         private val TRANSCRIPTION_LANGUAGE = stringPreferencesKey("transcription_language")
         private val TRANSCRIPTION_VOCABULARY = stringPreferencesKey("transcription_vocabulary")
         private val CLEAN_TRANSCRIPT_ENABLED = booleanPreferencesKey("clean_transcript_enabled")
+        private val CONFIRM_FILE_REMOVAL = booleanPreferencesKey("confirm_file_removal")
         private val SUMMARY_STYLE = stringPreferencesKey("summary_style")
         private val SUMMARY_CUSTOM_PROMPT = stringPreferencesKey("summary_custom_prompt")
     }
@@ -136,6 +137,13 @@ class ApiKeyManager @Inject constructor(
 
     val backgroundShareSummaryNotificationsEnabledFlow: Flow<Boolean> = store.data.map { p ->
         p[BACKGROUND_SHARE_SUMMARY_NOTIFICATIONS_ENABLED] ?: false
+    }
+
+    /** Whether to ask before removing a file that has not been transcribed. */
+    val confirmFileRemovalFlow: Flow<Boolean> = store.data.map { p -> p[CONFIRM_FILE_REMOVAL] ?: true }
+
+    suspend fun saveConfirmFileRemoval(enabled: Boolean) {
+        store.edit { it[CONFIRM_FILE_REMOVAL] = enabled }
     }
 
     suspend fun saveAutomaticSummarization(enabled: Boolean) {

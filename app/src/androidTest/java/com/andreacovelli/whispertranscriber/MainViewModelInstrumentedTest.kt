@@ -4,16 +4,14 @@ import androidx.core.net.toUri
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.andreacovelli.whispertranscriber.background.SummaryScheduler
 import com.andreacovelli.whispertranscriber.data.HistoryContentField
+import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.queue.MAX_NONTERMINAL_JOBS
 import com.andreacovelli.whispertranscriber.recording.AudioRecordingController
 import com.andreacovelli.whispertranscriber.recording.RecordingImporter
 import com.andreacovelli.whispertranscriber.recording.RecordingLibrary
-import com.andreacovelli.whispertranscriber.settings.SummarizationSettings
 import com.andreacovelli.whispertranscriber.settings.TranscriptionProvider
-import com.andreacovelli.whispertranscriber.summary.SummaryStyle
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_CANCELLED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_COMPLETED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_ERROR
@@ -26,16 +24,10 @@ import com.andreacovelli.whispertranscriber.ui.main.MainUiState
 import com.andreacovelli.whispertranscriber.ui.main.MainViewModel
 import com.andreacovelli.whispertranscriber.ui.main.ProviderSummary
 import java.io.File
-import java.util.Collections
-import java.util.UUID
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -48,13 +40,12 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Drives [MainViewModel] against real Room and queue code; only WorkManager summary scheduling is faked. */
+/** Drives [MainViewModel] against real Room and queue code. */
 @RunWith(AndroidJUnit4::class)
 class MainViewModelInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val stagedDirectory = File(context.noBackupFilesDir, "queued_audio")
     private val testFiles = mutableListOf<File>()
-    private val summaries = FakeSummaryScheduler()
     private lateinit var settings: IsolatedSettings
     private lateinit var fixture: RepairTestFixture
     private lateinit var viewModel: MainViewModel
@@ -70,7 +61,8 @@ class MainViewModelInstrumentedTest {
             fixture.repository,
             fixture.queue,
             TextTransfer(context, Dispatchers.IO),
-            summaries,
+            fixture.history,
+            fixture.undoableHistory,
             AudioRecordingController(
                 context,
                 RecordingImporter(
@@ -90,7 +82,7 @@ class MainViewModelInstrumentedTest {
     fun tearDown() = runBlocking {
         // Join, not just cancel: an in-flight Room query would otherwise outlive the closed database.
         withContext(Dispatchers.Main) { viewModel.viewModelScope.coroutineContext.job.cancelAndJoin() }
-        fixture.db.transcriptionJobDao().getAllJobs().first().forEach { job ->
+        fixture.db.transcriptionJobDao().getAllJobs().first().forEach { (job) ->
             job.stagedFilePath?.let { File(it).delete() }
         }
         fixture.close()
@@ -109,10 +101,11 @@ class MainViewModelInstrumentedTest {
         val reveal = state.jobRevealRequest as JobRevealRequest.Ready
         assertEquals(UserMessage.verbatim(QuantityText(R.plurals.main_queued_files, 2)), state.status)
         assertEquals(reveal.token, state.mainNavigationRequest?.token)
-        assertEquals(state.jobs.single { it.uri == first.toUri() }.id, reveal.jobId)
-        assertEquals(setOf(first.toUri(), second.toUri()), state.jobs.map { it.uri }.toSet())
-        state.jobs.forEach { job ->
-            val staged = File(checkNotNull(fixture.repository.getJob(job.id)?.stagedFilePath))
+        val jobs = state.jobs.map { checkNotNull(fixture.repository.getJob(it.id)) }
+        assertEquals(jobs.single { it.uri == first.toUri().toString() }.id, reveal.jobId)
+        assertEquals(setOf(first, second).map { it.toUri().toString() }.toSet(), jobs.map { it.uri }.toSet())
+        jobs.forEach { job ->
+            val staged = File(checkNotNull(job.stagedFilePath))
             assertEquals(stagedDirectory.absolutePath, staged.parentFile?.absolutePath)
             assertTrue(staged.isFile)
         }
@@ -182,117 +175,108 @@ class MainViewModelInstrumentedTest {
     }
 
     @Test
-    fun deleteJob_removesTheJobAndItsStagedAudio() = runBlocking {
+    fun removeJob_asksBeforeGivingUpAudioThatWasNotTranscribed() = runBlocking {
         val audio = stagedAudio()
         val failed = insertJob(JOB_STATUS_ERROR, stagedFile = audio)
         awaitState { state -> state.jobs.any { it.id == failed } }
 
-        dispatch(MainMsg.DeleteJob(failed))
+        dispatch(MainMsg.RemoveJob(failed))
+        awaitState { it.removalToConfirm == failed }
+        dispatch(MainMsg.CancelRemoval)
+        awaitState { it.removalToConfirm == null }
+        assertTrue(audio.isFile)
 
-        awaitState { state -> state.jobs.none { it.id == failed } }
+        dispatch(MainMsg.RemoveJob(failed))
+        dispatch(MainMsg.ConfirmRemoval(failed, dontAskAgain = false))
+
+        awaitState { state -> state.jobs.isEmpty() && state.removalToConfirm == null }
         assertNull(fixture.repository.getJob(failed))
         awaitDeleted(audio)
+        assertTrue(settings.manager.confirmFileRemovalFlow.first())
     }
 
     @Test
-    fun clearCompletedJobs_removesFinishedJobsAndAudioButKeepsQueuedWork() = runBlocking {
+    fun removeJob_stopsAskingWhenTheUserChoseSo() = runBlocking {
+        val first = insertJob(JOB_STATUS_ERROR, stagedFile = stagedAudio())
+        val secondAudio = stagedAudio()
+        val second = insertJob(JOB_STATUS_QUEUED, stagedFile = secondAudio)
+        awaitState { it.jobs.size == 2 }
+
+        dispatch(MainMsg.RemoveJob(first))
+        dispatch(MainMsg.ConfirmRemoval(first, dontAskAgain = true))
+        awaitState { it.jobs.size == 1 && !it.confirmFileRemoval }
+        dispatch(MainMsg.RemoveJob(second))
+
+        awaitState { it.jobs.isEmpty() }
+        awaitDeleted(secondAudio)
+    }
+
+    @Test
+    fun removeJob_takesAFinishedFileOffTheListWithoutAskingAndKeepsItsTranscript() = runBlocking {
+        val historyId = insertHistory("Kept transcript")
+        val finished = insertJob(JOB_STATUS_COMPLETED, stagedFile = stagedAudio(), historyId = historyId)
+        val shown = awaitState { state -> state.jobs.any { it.id == finished } }.jobs.single()
+        assertEquals("Kept transcript", shown.transcriptPreview)
+
+        dispatch(MainMsg.RemoveJob(finished))
+
+        awaitState { it.jobs.isEmpty() }
+        assertEquals("Kept transcript", fixture.history.getById(historyId)?.text)
+    }
+
+    @Test
+    fun fileOfADeletedTranscript_isHiddenUntilTheDeletionIsUndone() = runBlocking<Unit> {
+        val historyId = insertHistory("Transcript")
+        insertJob(JOB_STATUS_COMPLETED, historyId = historyId)
+        awaitState { it.jobs.size == 1 }
+
+        fixture.undoableHistory.delete(historyId)
+        awaitState { it.jobs.isEmpty() }
+        fixture.undoableHistory.undo(checkNotNull(fixture.undoableHistory.offer.value))
+
+        awaitState { it.jobs.size == 1 }
+    }
+
+    @Test
+    fun clearCompletedJobs_removesTranscribedFilesButKeepsAudioWithoutATranscript() = runBlocking {
         val completedAudio = stagedAudio()
         val failedAudio = stagedAudio()
         val queuedAudio = stagedAudio()
-        val completed = insertJob(JOB_STATUS_COMPLETED, stagedFile = completedAudio)
+        val completed = insertJob(JOB_STATUS_COMPLETED, completedAudio, historyId = insertHistory("Transcript"))
         val failed = insertJob(JOB_STATUS_ERROR, stagedFile = failedAudio)
         val queued = insertJob(JOB_STATUS_QUEUED, stagedFile = queuedAudio)
         awaitState { it.jobs.size == 3 }
 
         dispatch(MainMsg.ClearCompletedJobs)
 
-        val state = awaitState { it.jobs.size == 1 }
-        assertEquals(queued, state.jobs.single().id)
+        val state = awaitState { it.jobs.size == 2 }
+        assertEquals(setOf(failed, queued), state.jobs.map { it.id }.toSet())
         assertNull(fixture.repository.getJob(completed))
-        assertNull(fixture.repository.getJob(failed))
-        awaitDeleted(completedAudio, failedAudio)
+        awaitDeleted(completedAudio)
+        assertTrue(failedAudio.isFile)
         assertTrue(queuedAudio.isFile)
     }
 
     @Test
-    fun summarizeJob_enqueuesWorkWithCurrentSettingsAndShowsItsResult() = runBlocking<Unit> {
-        settings.manager.saveSummarizerProvider(TranscriptionProvider.GEMINI_CUSTOM)
-        settings.manager.saveSummarizerCustomGeminiModelName("gemini-test-model")
-        val jobId = insertJob(JOB_STATUS_COMPLETED, displayName = "meeting.wav", transcript = "Transcript")
-        awaitState { state -> state.jobs.any { it.id == jobId } }
-
-        dispatch(MainMsg.SummarizeJob(jobId))
-
-        val request = withTimeout(TIMEOUT_MILLIS) { summaries.enqueued.first { it.isNotEmpty() } }.single()
-        val expectedSettings = SummarizationSettings(TranscriptionProvider.GEMINI_CUSTOM, "gemini-test-model")
-        assertEquals(SummaryRequest(jobId, expectedSettings), request)
-        summaries.result.complete(UserMessage(R.string.summarization_status_generated))
-        awaitState { it.status == UserMessage(R.string.summarization_status_generated) }
-    }
-
-    @Test
-    fun summarizeJob_withAStyle_overridesOnlyTheStyleOfTheSavedSettings() = runBlocking<Unit> {
-        settings.manager.saveSummaryStyle(SummaryStyle.BULLET_POINTS)
-        settings.manager.saveSummaryCustomPrompt("Only decisions")
-        val jobId = insertJob(JOB_STATUS_COMPLETED, displayName = "call.wav", transcript = "Transcript")
-        val state = awaitState { state ->
-            state.jobs.any { it.id == jobId } &&
-                state.providerSummary.summaryStyleChoices.defaultStyle == SummaryStyle.BULLET_POINTS
-        }
-        assertTrue(state.providerSummary.summaryStyleChoices.customPromptAvailable)
-
-        dispatch(MainMsg.SummarizeJob(jobId, SummaryStyle.ACTION_ITEMS))
-
-        val request = withTimeout(TIMEOUT_MILLIS) { summaries.enqueued.first { it.isNotEmpty() } }.single()
-        assertEquals(SummaryStyle.ACTION_ITEMS, request.settings.style)
-        assertEquals("Only decisions", request.settings.customPrompt)
-    }
-
-    @Test
-    fun cancelSummary_cancelsScheduledWorkAndShowsItsMessage() = runBlocking {
-        val jobId = insertJob(JOB_STATUS_COMPLETED, transcript = "Transcript")
-
-        dispatch(MainMsg.CancelSummary(jobId))
-
-        awaitState { it.status == UserMessage(R.string.summarization_status_nothing_to_stop) }
-        assertEquals(listOf(jobId), summaries.cancelled)
-    }
-
-    @Test
-    fun cancelSummary_forBackgroundSummary_cancelsTheRunningJobInstead() = runBlocking {
+    fun cancelJob_whileItSummarizes_keepsTheTranscriptAndFinishesTheFile() = runBlocking {
+        val historyId = insertHistory("Transcript")
         val jobId = fixture.db.transcriptionJobDao().insert(
-            job(JOB_STATUS_RUNNING).copy(
-                transcript = "Transcript",
-                isRunning = true,
-                isSummarizing = true,
-                executionOwnerId = fixture.coordinator.ownerId(),
-            ),
+            job(JOB_STATUS_RUNNING).copy(historyId = historyId, isRunning = true, executionOwnerId = "owner"),
         ).toInt()
+        val claim = checkNotNull(fixture.summaries.claimAutomatic(jobId, "owner", "attempt"))
+        awaitState { state -> state.jobs.any { it.id == jobId && it.isSummarizing } }
 
-        dispatch(MainMsg.CancelSummary(jobId))
+        dispatch(MainMsg.CancelJob(jobId))
 
-        awaitState { it.status == UserMessage(R.string.summarization_status_cancelled) }
-        assertEquals(JOB_STATUS_CANCELLED, fixture.repository.getJob(jobId)?.status)
-        assertTrue(summaries.cancelled.isEmpty())
+        awaitState { state ->
+            state.jobs.any { it.id == jobId && it.status == JOB_STATUS_COMPLETED && !it.isSummarizing && !it.isRunning }
+        }
+        assertTrue(!fixture.summaries.succeed(claim, "Late", "GEMINI_FLASH", "model"))
+        assertEquals("Transcript", viewModel.loadText(historyId, HistoryContentField.TRANSCRIPT))
     }
 
     @Test
-    fun saveJobContent_writesTheTranscriptAndRejectsBlankContent() = runBlocking {
-        val jobId = insertJob(JOB_STATUS_COMPLETED, transcript = "Saved transcript é")
-        val destination = File.createTempFile("main-vm-save-", ".txt", context.cacheDir).also(testFiles::add)
-
-        dispatch(MainMsg.SaveJobContent(jobId, HistoryContentField.TRANSCRIPT, destination.toUri()))
-
-        assertEquals(R.string.text_save_success, awaitEvent())
-        assertEquals("Saved transcript é", destination.readText(Charsets.UTF_8))
-
-        dispatch(MainMsg.SaveJobContent(jobId, HistoryContentField.SUMMARY, destination.toUri()))
-
-        assertEquals(R.string.text_save_failed, awaitEvent())
-    }
-
-    @Test
-    fun providerSummary_followsSettingsAndGeminiKeyState() = runBlocking<Unit> {
+    fun providerSummary_followsSettings() = runBlocking<Unit> {
         settings.manager.saveProvider(TranscriptionProvider.GEMINI_CUSTOM)
         settings.manager.saveTranscriptionCustomGeminiModelName("gemini-transcriber")
         settings.manager.saveSummarizerProvider(TranscriptionProvider.GEMINI_PRO)
@@ -300,14 +284,8 @@ class MainViewModelInstrumentedTest {
             transcriptionProvider = TranscriptionProvider.GEMINI_CUSTOM,
             transcriptionCustomModelName = "gemini-transcriber",
             summarizerProvider = TranscriptionProvider.GEMINI_PRO,
-            canSummarize = false,
+            summarizerCustomModelName = "",
         )
-        awaitState { it.providerSummary == expected }
-
-        settings.manager.saveGeminiApiKey("test-gemini-key")
-        awaitState { it.providerSummary == expected.copy(canSummarize = true) }
-
-        settings.manager.forgetGeminiApiKey()
         awaitState { it.providerSummary == expected }
     }
 
@@ -322,16 +300,19 @@ class MainViewModelInstrumentedTest {
         status: String,
         stagedFile: File? = null,
         displayName: String = "audio.wav",
-        transcript: String = "",
+        historyId: Int? = null,
     ): Int = fixture.db.transcriptionJobDao().insert(
         job(status).copy(
             displayName = displayName,
             stagedFilePath = stagedFile?.absolutePath,
-            transcript = transcript,
+            historyId = historyId,
             error = if (status == JOB_STATUS_ERROR) StoredMessages.encode(UserMessage(R.string.retry)) else null,
             finishedAt = if (status == JOB_STATUS_QUEUED) 0 else System.currentTimeMillis(),
         ),
     ).toInt()
+
+    private suspend fun insertHistory(text: String): Int =
+        fixture.history.insert(TranscriptionHistory(text = text, language = "en", displayName = "audio.wav"))
 
     private fun job(status: String) = TranscriptionJob(
         uri = "content://test/audio.wav",
@@ -352,26 +333,5 @@ class MainViewModelInstrumentedTest {
 
     private companion object {
         const val TIMEOUT_MILLIS = 10_000L
-    }
-}
-
-private data class SummaryRequest(val jobId: Int, val settings: SummarizationSettings)
-
-/** Records summary requests; a test completes [result] to finish the enqueued work. */
-private class FakeSummaryScheduler : SummaryScheduler {
-    val enqueued = MutableStateFlow<List<SummaryRequest>>(emptyList())
-    val cancelled: MutableList<Int> = Collections.synchronizedList(mutableListOf())
-    val result = CompletableDeferred<UserMessage?>()
-
-    override suspend fun enqueue(jobId: Int, settings: SummarizationSettings): UUID {
-        enqueued.value += SummaryRequest(jobId, settings)
-        return UUID.randomUUID()
-    }
-
-    override fun statusMessages(workId: UUID): Flow<UserMessage?> = flow { emit(result.await()) }
-
-    override suspend fun cancel(jobId: Int): UserMessage {
-        cancelled += jobId
-        return UserMessage(R.string.summarization_status_nothing_to_stop)
     }
 }

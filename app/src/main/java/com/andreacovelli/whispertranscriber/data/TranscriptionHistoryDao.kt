@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TranscriptionHistoryDao {
@@ -56,23 +57,26 @@ interface TranscriptionHistoryDao {
     )
     suspend fun updateSummary(id: Int, summary: String, summaryProviderName: String, summaryModel: String): Int
 
+    @Query("UPDATE transcription_history SET text = :text WHERE id = :id AND text = ''")
+    suspend fun restoreText(id: Int, text: String): Int
+
     @Query(
         """
         UPDATE transcription_history
         SET summary = :summary,
             summaryProviderName = :summaryProviderName,
             summaryModel = :summaryModel
-        WHERE id = (
-            SELECT historyId
-            FROM active_jobs
-            WHERE id = :jobId
-        )
+        WHERE id = :id
+          AND summary = ''
         """,
     )
-    suspend fun updateSummaryByJobId(jobId: Int, summary: String, summaryProviderName: String, summaryModel: String)
+    suspend fun restoreSummary(id: Int, summary: String, summaryProviderName: String, summaryModel: String): Int
 
     @Query("UPDATE transcription_history SET text = :text WHERE id = :id")
     suspend fun updateText(id: Int, text: String)
+
+    @Query("SELECT * FROM transcription_history WHERE id = :id")
+    fun observeById(id: Int): Flow<TranscriptionHistory?>
 
     @Query("SELECT * FROM transcription_history WHERE id = :id")
     suspend fun getById(id: Int): TranscriptionHistory?

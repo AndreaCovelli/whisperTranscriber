@@ -11,7 +11,7 @@ import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.queue.QueueExecutionCoordinator
 import com.andreacovelli.whispertranscriber.queue.RetryResult
 import com.andreacovelli.whispertranscriber.settings.TranscriptionProvider
-import com.andreacovelli.whispertranscriber.summary.TranscriptionSummarizationRepository
+import com.andreacovelli.whispertranscriber.summary.SummaryRepository
 import com.andreacovelli.whispertranscriber.transcription.CompletedJobCleanup
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_CANCELLED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_CLEARED
@@ -20,9 +20,6 @@ import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_ERROR
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_RETRY_SCHEDULED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_RUNNING
-import com.andreacovelli.whispertranscriber.transcription.SUMMARY_STATUS_CANCELLED
-import com.andreacovelli.whispertranscriber.transcription.SUMMARY_STATUS_GENERATED
-import com.andreacovelli.whispertranscriber.transcription.SUMMARY_STATUS_SUMMARIZING
 import com.andreacovelli.whispertranscriber.transcription.TranscriptionData
 import com.andreacovelli.whispertranscriber.transcription.TranscriptionHints
 import com.andreacovelli.whispertranscriber.transcription.TranscriptionRepository
@@ -45,7 +42,7 @@ class TranscriptionRepositoryInstrumentedTest {
     private lateinit var db: AppDatabase
     private lateinit var repository: TranscriptionRepository
     private lateinit var historyRepository: RoomHistoryRepository
-    private lateinit var summarizationRepository: TranscriptionSummarizationRepository
+    private lateinit var summaryRepository: SummaryRepository
 
     @Before
     fun setUp() {
@@ -55,17 +52,19 @@ class TranscriptionRepositoryInstrumentedTest {
             db = db,
             historyDao = db.transcriptionHistoryDao(),
             jobDao = db.transcriptionJobDao(),
+            summaryAttemptDao = db.summaryAttemptDao(),
         )
-        summarizationRepository = TranscriptionSummarizationRepository(
+        summaryRepository = SummaryRepository(
             db = db,
-            jobSummarizationDao = db.transcriptionJobSummarizationDao(),
-            historyRepository = historyRepository,
+            attemptDao = db.summaryAttemptDao(),
+            historyDao = db.transcriptionHistoryDao(),
+            jobDao = db.transcriptionJobDao(),
         )
         repository = TranscriptionRepository(
             db = db,
             jobDao = db.transcriptionJobDao(),
-            historyDao = db.transcriptionHistoryDao(),
             historyRepository = historyRepository,
+            summaryAttemptDao = db.summaryAttemptDao(),
         )
     }
 
@@ -88,26 +87,15 @@ class TranscriptionRepositoryInstrumentedTest {
             TranscriptionJob(
                 uri = "content://test/meeting.wav",
                 displayName = "meeting.wav",
-                transcript = "Transcript text",
-                language = "en",
-                model = "whisper-1",
                 historyId = originalHistoryId,
                 status = JOB_STATUS_COMPLETED,
-                isSummarizing = true,
-                summaryAttemptId = "attempt-1",
             ),
         ).toInt()
+        val claim = checkNotNull(summaryRepository.claimManual(originalHistoryId, "attempt-1"))
         historyRepository.deleteById(originalHistoryId)
 
-        val lateSuccess = summarizationRepository.succeedSummarization(
-            id = jobId,
-            attemptId = "attempt-1",
-            summary = "New summary",
-            summaryProviderName = "GEMINI_FLASH",
-            summaryModel = "gemini-2.5-flash",
-        )
-
-        assertFalse(lateSuccess)
+        assertFalse(summaryRepository.succeed(claim, "New summary", "GEMINI_FLASH", "gemini-2.5-flash"))
+        assertNull(db.summaryAttemptDao().get(originalHistoryId))
         assertNull(db.transcriptionHistoryDao().getById(originalHistoryId))
         assertNull(repository.getJob(jobId))
     }
@@ -140,7 +128,7 @@ class TranscriptionRepositoryInstrumentedTest {
     }
 
     @Test
-    fun joinedJobProjection_readsTranscriptAndSummaryFromHistory() = runBlocking {
+    fun jobProjection_includesTheSavedTranscriptAndItsSummaryAttempt() = runBlocking {
         val historyId = historyRepository.insert(
             TranscriptionHistory(
                 text = "Authoritative transcript",
@@ -155,62 +143,20 @@ class TranscriptionRepositoryInstrumentedTest {
                 uri = "content://test/meeting.wav",
                 displayName = "meeting.wav",
                 status = JOB_STATUS_COMPLETED,
-                transcript = "",
-                summary = "",
                 historyId = historyId,
                 finishedAt = 100,
             ),
         ).toInt()
 
-        val projected = repository.jobsState.first().single { it.id == jobId }
+        val claim = checkNotNull(summaryRepository.claimManual(historyId, "attempt-1"))
+        summaryRepository.fail(claim, UserMessage(R.string.provider_request_failed))
 
-        assertEquals("Authoritative transcript", projected.transcript)
-        assertEquals("Authoritative summary", projected.summary)
-    }
+        val projected = repository.jobsState.first().single { it.job.id == jobId }
 
-    @Test
-    fun succeedSummarization_updatesJobAndHistorySummary() = runBlocking {
-        val historyId = historyRepository.insert(
-            TranscriptionHistory(
-                text = "Transcript text",
-                language = "en",
-                model = "whisper-1",
-                displayName = "meeting.wav",
-            ),
-        )
-        val jobId = repository.addJob(
-            TranscriptionJob(
-                uri = "content://test/meeting.wav",
-                displayName = "meeting.wav",
-                transcript = "Transcript text",
-                language = "en",
-                model = "whisper-1",
-                historyId = historyId,
-                isSummarizing = true,
-                summaryAttemptId = "attempt-1",
-                summaryStatus = SUMMARY_STATUS_SUMMARIZING,
-            ),
-        ).toInt()
-
-        summarizationRepository.succeedSummarization(
-            id = jobId,
-            attemptId = "attempt-1",
-            summary = "New summary",
-            summaryProviderName = "GEMINI_FLASH",
-            summaryModel = "gemini-2.5-flash",
-        )
-
-        val updatedJob = repository.getJob(jobId)
-        val updatedHistory = db.transcriptionHistoryDao().getById(historyId)
-
-        assertEquals("", updatedJob?.summary)
-        assertEquals("GEMINI_FLASH", updatedJob?.summaryProviderName)
-        assertEquals("gemini-2.5-flash", updatedJob?.summaryModel)
-        assertEquals(SUMMARY_STATUS_GENERATED, updatedJob?.summaryStatus)
-        assertFalse(updatedJob?.isSummarizing ?: true)
-        assertEquals("New summary", updatedHistory?.summary)
-        assertEquals("GEMINI_FLASH", updatedHistory?.summaryProviderName)
-        assertEquals("gemini-2.5-flash", updatedHistory?.summaryModel)
+        assertEquals("Authoritative transcript", projected.history?.text)
+        assertEquals("Authoritative summary", projected.history?.summary)
+        assertEquals("attempt-1", projected.summaryAttempt?.attemptId)
+        assertFalse(checkNotNull(projected.summaryAttempt).isRunning)
     }
 
     @Test
@@ -243,8 +189,7 @@ class TranscriptionRepositoryInstrumentedTest {
                 TranscriptionData("Durable transcript", "en", "model"),
             ),
         )
-        assertEquals("", repository.getJob(jobId)?.transcript)
-        assertEquals("Durable transcript", repository.getTranscriptForJob(jobId))
+        assertEquals("Durable transcript", savedTranscript(jobId))
         assertNull(repository.claimJobForExecution(jobId, "owner-1", UserMessage.verbatim("Duplicate")))
     }
 
@@ -328,34 +273,6 @@ class TranscriptionRepositoryInstrumentedTest {
     }
 
     @Test
-    fun orphanRecovery_invalidatesInterruptedBackgroundSummaryAttempt() = runBlocking {
-        val jobId = repository.addJob(
-            TranscriptionJob(
-                uri = "content://test/orphaned-summary.wav",
-                displayName = "orphaned-summary.wav",
-                status = JOB_STATUS_COMPLETED,
-                isRunning = true,
-                isSummarizing = true,
-                autoSummaryAttempted = true,
-                executionOwnerId = "owner-1",
-                summaryAttemptId = "attempt-1",
-                summaryStatus = SUMMARY_STATUS_SUMMARIZING,
-            ),
-        ).toInt()
-
-        assertTrue(repository.requeueOrphanedExecution(jobId, "owner-1"))
-
-        val recovered = repository.getJob(jobId)
-        assertEquals(JOB_STATUS_QUEUED, recovered?.status)
-        assertFalse(recovered?.isRunning ?: true)
-        assertFalse(recovered?.isSummarizing ?: true)
-        assertEquals("", recovered?.executionOwnerId)
-        assertEquals("", recovered?.summaryAttemptId)
-        assertEquals(SUMMARY_STATUS_CANCELLED, recovered?.summaryStatus)
-        assertFalse(recovered?.autoSummaryAttempted ?: true)
-    }
-
-    @Test
     fun retry_requiresTerminalFailureAndAudio_andKeepsMicrosoftSpeakerDiarization() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val audio = File.createTempFile("retry-test", ".wav", context.cacheDir).apply { writeText("audio") }
@@ -423,7 +340,7 @@ class TranscriptionRepositoryInstrumentedTest {
         ).toInt()
         assertEquals(RetryResult.INELIGIBLE_STATUS, retryWithMicrosoft(jobId))
         assertEquals(historyId, repository.getJob(jobId)?.historyId)
-        assertEquals("Keep transcript", repository.getTranscriptForJob(jobId))
+        assertEquals("Keep transcript", savedTranscript(jobId))
     }
 
     @Test
@@ -431,33 +348,36 @@ class TranscriptionRepositoryInstrumentedTest {
         val historyId = historyRepository.insert(TranscriptionHistory(text = "Durable transcript", language = "en"))
         val jobId = repository.addJob(
             TranscriptionJob(
-                uri = "unused", displayName = "interrupted.wav",
-                status = JOB_STATUS_COMPLETED, isRunning = true, executionOwnerId = "previous-process:worker-id",
-                historyId = historyId, isSummarizing = true, summaryAttemptId = "previous-process:summary",
-                autoSummaryAttempted = true,
+                uri = "unused",
+                displayName = "interrupted.wav",
+                status = JOB_STATUS_COMPLETED,
+                isRunning = true,
+                executionOwnerId = "previous-process:worker-id",
+                historyId = historyId,
             ),
         ).toInt()
+        val interrupted =
+            checkNotNull(
+                summaryRepository.claimAutomatic(jobId, "previous-process:worker-id", "previous-process:summary"),
+            )
         val coordinator = QueueExecutionCoordinator(repository)
         coordinator.awaitRecovery()
         val recovered = requireNotNull(repository.getJob(jobId))
         assertEquals(JOB_STATUS_QUEUED, recovered.status)
-        assertEquals("Durable transcript", repository.getTranscriptForJob(jobId))
-        assertEquals("", recovered.summaryAttemptId)
+        assertEquals("Durable transcript", savedTranscript(jobId))
+        assertNull(db.summaryAttemptDao().get(historyId))
         assertFalse(recovered.autoSummaryAttempted)
         val owner = coordinator.ownerId("surviving-worker-id")
         assertNotNull(repository.claimJobForExecution(jobId, owner, UserMessage.verbatim("Starting")))
         coordinator.awaitRecovery()
         assertEquals(owner, repository.getJob(jobId)?.executionOwnerId)
-        assertFalse(
-            summarizationRepository.succeedSummarization(
-                jobId,
-                "previous-process:summary",
-                "Late",
-                "GEMINI_FLASH",
-                "model",
-            ),
-        )
+        assertFalse(summaryRepository.succeed(interrupted, "Late", "GEMINI_FLASH", "model"))
+        // The rerun of the interrupted automatic summary can claim it again.
+        assertNotNull(summaryRepository.claimAutomatic(jobId, owner, coordinator.ownerId("rerun")))
     }
+
+    private suspend fun savedTranscript(jobId: Int): String? =
+        repository.getJob(jobId)?.historyId?.let { db.transcriptionHistoryDao().getById(it)?.text }
 
     private suspend fun retryWithMicrosoft(jobId: Int): RetryResult = repository.retryJob(
         jobId, TranscriptionProvider.MICROSOFT_MAI_TRANSCRIBE.name,
@@ -467,49 +387,13 @@ class TranscriptionRepositoryInstrumentedTest {
     )
 
     @Test
-    fun clearJobTranscription_preservesSummaryAndMetadata() = runBlocking {
-        val jobId = repository.addJob(
-            TranscriptionJob(
-                uri = "content://test/clear.wav",
-                displayName = "clear.wav",
-                status = JOB_STATUS_COMPLETED,
-                progress = 1f,
-                transcript = "Transcript text",
-                language = "en",
-                model = "gemini-2.5-flash",
-                summary = "Summary text",
-                summaryProviderName = "GEMINI_FLASH",
-                summaryModel = "gemini-2.5-flash",
-                summaryStatus = SUMMARY_STATUS_GENERATED,
-                error = "old error",
-                summaryError = "old summary error",
-            ),
-        ).toInt()
-
-        repository.clearJobTranscription(jobId)
-
-        val updatedJob = repository.getJob(jobId)
-
-        assertEquals(JOB_STATUS_CLEARED, updatedJob?.status)
-        assertEquals(0f, updatedJob?.progress)
-        assertEquals("", updatedJob?.transcript)
-        assertEquals("en", updatedJob?.language)
-        assertEquals("gemini-2.5-flash", updatedJob?.model)
-        assertEquals("Summary text", updatedJob?.summary)
-        assertEquals("GEMINI_FLASH", updatedJob?.summaryProviderName)
-        assertEquals("gemini-2.5-flash", updatedJob?.summaryModel)
-        assertEquals(SUMMARY_STATUS_GENERATED, updatedJob?.summaryStatus)
-        assertNull(updatedJob?.error)
-        assertNull(updatedJob?.summaryError)
-    }
-
-    @Test
     fun clearCompletedJobs_returnsCleanupInfoForDeletedSnapshotOnly() = runBlocking {
         val completedJobId = repository.addJob(
             TranscriptionJob(
                 uri = "content://test/completed.wav",
                 displayName = "completed.wav",
                 stagedFilePath = "/tmp/completed.wav",
+                historyId = 1,
                 status = JOB_STATUS_COMPLETED,
                 isRunning = false,
             ),
@@ -554,15 +438,6 @@ class TranscriptionRepositoryInstrumentedTest {
                 executionOwnerId = "owner",
             ),
         ).toInt()
-        val summarizingTerminalId = repository.addJob(
-            TranscriptionJob(
-                uri = "content://test/summarizing-terminal.wav",
-                displayName = "summarizing-terminal.wav",
-                status = JOB_STATUS_COMPLETED,
-                isSummarizing = true,
-                summaryAttemptId = "attempt",
-            ),
-        ).toInt()
         val retryJobId = repository.addJob(
             TranscriptionJob(
                 uri = "content://test/retry.wav",
@@ -576,7 +451,6 @@ class TranscriptionRepositoryInstrumentedTest {
         assertEquals(
             listOf(
                 CompletedJobCleanup(jobId = completedJobId, stagedFilePath = "/tmp/completed.wav"),
-                CompletedJobCleanup(jobId = cancelledJobId, stagedFilePath = "/tmp/cancelled.wav"),
                 CompletedJobCleanup(jobId = errorJobId, stagedFilePath = null),
                 CompletedJobCleanup(jobId = clearedJobId, stagedFilePath = null),
             ),
@@ -585,9 +459,8 @@ class TranscriptionRepositoryInstrumentedTest {
         assertEquals(queuedJobId, repository.getJob(queuedJobId)?.id)
         assertEquals(retryJobId, repository.getJob(retryJobId)?.id)
         assertEquals(runningTerminalId, repository.getJob(runningTerminalId)?.id)
-        assertEquals(summarizingTerminalId, repository.getJob(summarizingTerminalId)?.id)
         assertNull(repository.getJob(completedJobId))
-        assertNull(repository.getJob(cancelledJobId))
+        assertEquals(cancelledJobId, repository.getJob(cancelledJobId)?.id)
     }
 
     @Test
@@ -635,8 +508,8 @@ class TranscriptionRepositoryInstrumentedTest {
         val projected = repository.jobsState.first()
 
         assertEquals(101, projected.size)
-        assertTrue(projected.any { it.status == JOB_STATUS_QUEUED })
-        assertEquals(100, projected.count { it.status == JOB_STATUS_COMPLETED })
+        assertTrue(projected.any { it.job.status == JOB_STATUS_QUEUED })
+        assertEquals(100, projected.count { it.job.status == JOB_STATUS_COMPLETED })
     }
 
     @Test

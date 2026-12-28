@@ -1,10 +1,12 @@
 package com.andreacovelli.whispertranscriber.data
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.Relation
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 
 // Lets the newest-first history pages and export walk the index instead of sorting the table.
@@ -56,23 +58,14 @@ data class TranscriptionJob(
     val queuedSummaryStyle: String = "",
     val queuedSummaryCustomPrompt: String = "",
     val status: String = JOB_STATUS_QUEUED,
-    // Encoded progress text while running (see StoredMessages); error and summaryError are encoded too.
+    // Encoded progress text while running (see StoredMessages); error is encoded too.
     val statusMessage: String? = null,
     val progress: Float = 0f,
-    val transcript: String = "",
-    val language: String = "",
-    val model: String = "",
-    val summary: String = "",
-    val summaryProviderName: String = "",
-    val summaryModel: String = "",
-    val summaryStatus: String = "",
     val error: String? = null,
-    val summaryError: String? = null,
     val isRunning: Boolean = false,
-    val isSummarizing: Boolean = false,
+    // Set once the automatic summary succeeded or failed, so an interrupted one runs again.
     val autoSummaryAttempted: Boolean = false,
     val executionOwnerId: String = "",
-    val summaryAttemptId: String = "",
     val retryCount: Int = 0,
     val batchId: String? = null,
     val speakerDiarizationEnabled: Boolean = false,
@@ -80,9 +73,44 @@ data class TranscriptionJob(
     val languageHint: String = "",
     val vocabulary: String = "",
     val cleanTranscriptEnabled: Boolean = false,
+    // The saved transcript, set once transcription finished.
     val historyId: Int? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val finishedAt: Long = 0,
+)
+
+/**
+ * The running or failed attempt to summarize a transcript: running while [error] is null, failed otherwise.
+ * A successful or cancelled attempt leaves no row.
+ */
+@Entity(
+    tableName = "summary_attempts",
+    foreignKeys = [
+        ForeignKey(
+            entity = TranscriptionHistory::class,
+            parentColumns = ["id"],
+            childColumns = ["historyId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class SummaryAttempt(
+    @PrimaryKey
+    val historyId: Int,
+    val attemptId: String,
+    // Encoded like TranscriptionJob.error.
+    val error: String? = null,
+) {
+    val isRunning: Boolean get() = error == null
+}
+
+/** A queued file with the transcript it produced and that transcript's summary attempt, if any. */
+data class JobWithResult(
+    @Embedded val job: TranscriptionJob,
+    @Relation(parentColumn = "historyId", entityColumn = "id")
+    val history: TranscriptionHistory?,
+    @Relation(parentColumn = "historyId", entityColumn = "historyId")
+    val summaryAttempt: SummaryAttempt?,
 )
 
 /** One transcribed part of a long recording, kept until the whole transcript is saved so a retry can reuse it. */

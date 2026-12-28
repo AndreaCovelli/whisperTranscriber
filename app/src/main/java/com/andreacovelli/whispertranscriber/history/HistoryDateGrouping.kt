@@ -1,6 +1,5 @@
 package com.andreacovelli.whispertranscriber.history
 
-import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -22,8 +21,8 @@ internal sealed interface HistoryListRow {
         override val stableKey: String = "header:${bucket.key}:$firstItemId"
     }
 
-    data class Item(val history: TranscriptionHistory, val bucket: HistoryDateBucket) : HistoryListRow {
-        override val stableKey: String = "item:${history.id}"
+    data class Item(val preview: HistoryPreview, val bucket: HistoryDateBucket) : HistoryListRow {
+        override val stableKey: String = "item:${preview.id}"
     }
 }
 
@@ -63,11 +62,8 @@ internal fun historyDateHeader(
     HistoryListRow.Header(currentBucket, firstItemId)
 }
 
-internal fun historyListItem(
-    history: TranscriptionHistory,
-    currentDate: LocalDate,
-    zoneId: ZoneId,
-): HistoryListRow.Item = HistoryListRow.Item(
-    history = history,
-    bucket = historyDateBucket(history.timestamp, currentDate, zoneId),
-)
+internal fun historyListItem(preview: HistoryPreview, currentDate: LocalDate, zoneId: ZoneId): HistoryListRow.Item =
+    HistoryListRow.Item(
+        preview = preview,
+        bucket = historyDateBucket(preview.timestamp, currentDate, zoneId),
+    )

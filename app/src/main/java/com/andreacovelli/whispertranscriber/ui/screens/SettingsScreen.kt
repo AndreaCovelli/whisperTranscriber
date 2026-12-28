@@ -5,9 +5,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -112,6 +114,8 @@ internal fun SettingsScreenContent(
         Column(
             modifier = Modifier
                 .padding(paddingValues)
+                .consumeWindowInsets(paddingValues)
+                .imePadding()
                 .padding(16.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
@@ -133,6 +137,7 @@ internal fun SettingsScreenContent(
                 onCheckedChange = onBackgroundShareSummaryNotificationsChange,
             )
             AutomaticSummarizationCard(uiState = uiState, dispatch = dispatch)
+            ConfirmFileRemovalCard(uiState = uiState, dispatch = dispatch)
 
             SettingsSectionHeader(stringResource(R.string.settings_section_microsoft))
             ApiKeyCard(
@@ -501,6 +506,16 @@ private fun AutomaticSummarizationCard(uiState: SettingsUiState, dispatch: (Sett
         body = stringResource(R.string.settings_automatic_summarization_body),
         checked = uiState.automaticSummarizationEnabled,
         onCheckedChange = { dispatch(SettingsMsg.SetAutomaticSummarization(it)) },
+    )
+}
+
+@Composable
+private fun ConfirmFileRemovalCard(uiState: SettingsUiState, dispatch: (SettingsMsg) -> Unit) {
+    SettingsToggleCard(
+        title = stringResource(R.string.settings_confirm_file_removal),
+        body = stringResource(R.string.settings_confirm_file_removal_body),
+        checked = uiState.confirmFileRemoval,
+        onCheckedChange = { dispatch(SettingsMsg.SetConfirmFileRemoval(it)) },
     )
 }
 

@@ -11,6 +11,7 @@ internal const val JOB_STATUS_CLEARED = "CLEARED"
 internal const val JOB_STATUS_ERROR = "ERROR"
 internal const val JOB_STATUS_CANCELLED = "CANCELLED"
 
+// Only read by migrations of databases that stored them.
 internal const val SUMMARY_STATUS_SUMMARIZING = "SUMMARIZING"
 internal const val SUMMARY_STATUS_GENERATED = "GENERATED"
 internal const val SUMMARY_STATUS_ERROR = "ERROR"
@@ -26,15 +27,5 @@ internal fun displayJobStatus(status: String): Int? = when (status) {
     JOB_STATUS_CLEARED -> R.string.job_status_cleared
     JOB_STATUS_ERROR -> R.string.job_status_error
     JOB_STATUS_CANCELLED -> R.string.job_status_cancelled
-    else -> null
-}
-
-/** Label for a stored summary status code, or null when the stored status is free text. */
-@StringRes
-internal fun displaySummaryStatus(status: String): Int? = when (status) {
-    SUMMARY_STATUS_SUMMARIZING -> R.string.summary_status_summarizing
-    SUMMARY_STATUS_GENERATED -> R.string.summary_status_generated
-    SUMMARY_STATUS_ERROR -> R.string.summary_status_error
-    SUMMARY_STATUS_CANCELLED -> R.string.summary_status_cancelled
     else -> null
 }

@@ -220,6 +220,10 @@ dependencies {
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.material3)
+    // Shows a list and the reader side by side on wide windows.
+    implementation(libs.androidx.material3.adaptive)
+    implementation(libs.androidx.material3.adaptive.layout)
+    implementation(libs.androidx.material3.adaptive.navigation)
 
     // DataStore - use a single, consistent artifact
     implementation(libs.androidx.datastore.preferences)

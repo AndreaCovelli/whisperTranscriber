@@ -4,9 +4,11 @@ import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
 import com.andreacovelli.whispertranscriber.history.HistoryDateBucket
 import com.andreacovelli.whispertranscriber.history.HistoryDateLabel
 import com.andreacovelli.whispertranscriber.history.HistoryListRow
+import com.andreacovelli.whispertranscriber.history.HistoryPreview
 import com.andreacovelli.whispertranscriber.history.historyDateBucket
 import com.andreacovelli.whispertranscriber.history.historyDateHeader
 import com.andreacovelli.whispertranscriber.history.historyListItem
+import com.andreacovelli.whispertranscriber.history.toPreview
 import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -153,14 +155,14 @@ class HistoryDateGroupingTest {
     )
 
     private fun buildRowsForTest(
-        items: List<TranscriptionHistory>,
+        items: List<HistoryPreview>,
         currentDate: LocalDate,
         zoneId: ZoneId,
     ): List<HistoryListRow> = buildList {
         var previousBucket: HistoryDateBucket? = null
-        items.forEach { history ->
-            val item = historyListItem(history, currentDate, zoneId)
-            historyDateHeader(previousBucket, item.bucket, item.history.id)?.let(::add)
+        items.forEach { preview ->
+            val item = historyListItem(preview, currentDate, zoneId)
+            historyDateHeader(previousBucket, item.bucket, item.preview.id)?.let(::add)
             add(item)
             previousBucket = item.bucket
         }
@@ -173,7 +175,7 @@ class HistoryDateGroupingTest {
             language = "en",
             displayName = "item-$id.wav",
             timestamp = millisAt(year, month, day, hour, minute),
-        )
+        ).toPreview(matcher = null)
 
     private fun millisAt(year: Int, month: Int, day: Int, hour: Int, minute: Int, zone: ZoneId = zoneId): Long =
         LocalDateTime.of(year, month, day, hour, minute)

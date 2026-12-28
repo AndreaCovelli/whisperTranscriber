@@ -6,11 +6,13 @@ import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.background.BackgroundShareNotifier
 import com.andreacovelli.whispertranscriber.background.PostTranscriptionWorkSpec
+import com.andreacovelli.whispertranscriber.data.ClearedContent
 import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.data.HistoryJobCleanup
 import com.andreacovelli.whispertranscriber.data.HistoryRepository
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
-import com.andreacovelli.whispertranscriber.queue.JobOperationRegistry
+import com.andreacovelli.whispertranscriber.queue.OperationKey
+import com.andreacovelli.whispertranscriber.queue.OperationRegistry
 import com.andreacovelli.whispertranscriber.queue.PersistedPostTranscriptionConfig
 import com.andreacovelli.whispertranscriber.queue.QueueExecutionCoordinator
 import com.andreacovelli.whispertranscriber.queue.QueuedAudioStore
@@ -48,7 +50,7 @@ class TranscriptionQueueService @Inject constructor(
     private val historyRepository: HistoryRepository,
     private val backgroundShareNotifier: BackgroundShareNotifier,
     private val executionCoordinator: QueueExecutionCoordinator,
-    private val operations: JobOperationRegistry,
+    private val operations: OperationRegistry,
 ) {
     /** Queues audio picked or recorded in the app with the saved provider and automatic summary settings. */
     suspend fun enqueueWithCurrentSettings(uris: List<Uri>): QueuedShareResult {
@@ -168,7 +170,7 @@ class TranscriptionQueueService @Inject constructor(
 
     suspend fun cancelJob(jobId: Int) {
         repository.cancelJob(jobId, UserMessage(R.string.job_cancelled_error))
-        operations.cancel(jobId)
+        operations.cancel(OperationKey.Transcription(jobId))
         backgroundShareNotifier.cancelResult(jobId)
         backgroundShareNotifier.cancelBackgroundProcessing(jobId)
         ensureQueueRuns()
@@ -184,7 +186,7 @@ class TranscriptionQueueService @Inject constructor(
 
     suspend fun deleteJob(jobId: Int) {
         repository.invalidateOwners(jobId)
-        operations.cancel(jobId)
+        operations.cancel(OperationKey.Transcription(jobId))
         backgroundShareNotifier.cancelResult(jobId)
         backgroundShareNotifier.cancelBackgroundProcessing(jobId)
         queuedAudioStore.deleteStagedFile(repository.deleteJob(jobId))
@@ -193,7 +195,7 @@ class TranscriptionQueueService @Inject constructor(
 
     suspend fun cancelRemovedHistoryJobs(jobs: List<HistoryJobCleanup>) {
         jobs.forEach { job ->
-            operations.cancel(job.jobId)
+            operations.cancel(OperationKey.Transcription(job.jobId))
             backgroundShareNotifier.cancelResult(job.jobId)
             backgroundShareNotifier.cancelBackgroundProcessing(job.jobId)
             queuedAudioStore.deleteStagedFile(job.stagedFilePath)
@@ -201,23 +203,22 @@ class TranscriptionQueueService @Inject constructor(
         ensureQueueRuns()
     }
 
-    suspend fun clearJobTranscription(jobId: Int) = clearJobContent(jobId, HistoryContentField.TRANSCRIPT)
-
-    suspend fun clearJobContent(jobId: Int, field: HistoryContentField) = operations.withClaimLock {
-        val job = repository.getJob(jobId) ?: return@withClaimLock
-        if (repository.clearJobContent(jobId, field)) {
-            cancelRemovedHistoryJobs(listOf(HistoryJobCleanup(jobId, job.stagedFilePath)))
+    /** Clears a saved transcript or summary at once; [restoreHistoryContent] undoes it. */
+    suspend fun clearHistoryContent(historyId: Int, field: HistoryContentField): ClearedContent? =
+        operations.withClaimLock {
+            operations.cancel(OperationKey.Summary(historyId))
+            historyRepository.clearContent(historyId, field)?.also { cancelRemovedHistoryJobs(it.linkedJobs) }
         }
-    }
 
-    suspend fun clearHistoryContent(historyId: Int, field: HistoryContentField) = operations.withClaimLock {
-        cancelRemovedHistoryJobs(historyRepository.clearContent(historyId, field))
+    suspend fun restoreHistoryContent(cleared: ClearedContent): Boolean = operations.withClaimLock {
+        historyRepository.restoreContent(cleared)
     }
 
     // A summary already running inside a transcription is only invalidated: cancelling its operation would stop
     // the transcription that owns it.
     suspend fun updateHistoryTranscript(historyId: Int, text: String) = operations.withClaimLock {
-        historyRepository.updateTranscript(historyId, text).forEach(operations::cancel)
+        historyRepository.updateTranscript(historyId, text)
+        operations.cancel(OperationKey.Summary(historyId))
     }
 
     suspend fun retryJob(jobId: Int): RetryResult {
@@ -296,14 +297,9 @@ class TranscriptionQueueService @Inject constructor(
             }
     }
 
-    suspend fun cancelBackgroundSummaryIfRunning(jobId: Int): Boolean {
-        val job = repository.getJob(jobId) ?: return false
-        if (!job.isRunning || !job.isSummarizing) return false
-        repository.cancelJob(jobId, UserMessage(R.string.job_cancelled_error))
-        operations.cancel(jobId)
-        backgroundShareNotifier.cancelBackgroundProcessing(jobId)
-        ensureQueueRuns()
-        return true
+    /** Stops the automatic summary of a file still in the queue, which then counts as finished. */
+    suspend fun cancelAutomaticSummary(historyId: Int) {
+        repository.getUnfinishedJob(historyId)?.let { cancelJob(it.id) }
     }
 
     /** Returns the auto-summary spec for newly queued jobs, or null when it is off or no Gemini key exists. */

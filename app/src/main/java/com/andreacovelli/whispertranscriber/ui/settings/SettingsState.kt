@@ -43,6 +43,7 @@ data class SettingsUiState(
     val summarizerCustomModelValidation: CustomModelValidation = CustomModelValidation.Idle,
     val automaticSummarizationEnabled: Boolean = false,
     val backgroundShareSummaryNotificationsEnabled: Boolean = false,
+    val confirmFileRemoval: Boolean = true,
     val speakerDiarizationEnabled: Boolean = false,
     val transcriptionLanguage: String = "",
     val transcriptionVocabulary: String = "",
@@ -57,6 +58,7 @@ sealed interface SettingsMsg {
     data class SetSummarizerProvider(val provider: TranscriptionProvider) : SettingsMsg
     data class SetAutomaticSummarization(val enabled: Boolean) : SettingsMsg
     data class SetBackgroundShareSummaryNotificationsEnabled(val enabled: Boolean) : SettingsMsg
+    data class SetConfirmFileRemoval(val enabled: Boolean) : SettingsMsg
     data class SetSpeakerDiarization(val enabled: Boolean) : SettingsMsg
     data class SetTranscriptionLanguage(val languageCode: String) : SettingsMsg
     data class SetTranscriptionVocabulary(val vocabulary: String) : SettingsMsg
@@ -85,6 +87,7 @@ sealed interface SettingsMsg {
     data class GeminiApiKeyStateChanged(val state: ApiKeyState) : SettingsMsg
     data class MicrosoftSpeechRegionLoaded(val region: String) : SettingsMsg
     data class AutomaticSummarizationLoaded(val enabled: Boolean) : SettingsMsg
+    data class ConfirmFileRemovalLoaded(val enabled: Boolean) : SettingsMsg
     data class BackgroundShareSummaryNotificationsLoaded(val enabled: Boolean) : SettingsMsg
     data class ApiKeyValidationStateChanged(val isGemini: Boolean, val validation: KeyValidationState) : SettingsMsg
     data class RegionValidationStateChanged(val validation: RegionValidationState) : SettingsMsg
@@ -107,6 +110,8 @@ internal object SettingsReducer {
         is SettingsMsg.SetBackgroundShareSummaryNotificationsEnabled -> state.copy(
             backgroundShareSummaryNotificationsEnabled = msg.enabled,
         )
+
+        is SettingsMsg.SetConfirmFileRemoval -> state.copy(confirmFileRemoval = msg.enabled)
 
         is SettingsMsg.SetSpeakerDiarization -> state.copy(speakerDiarizationEnabled = msg.enabled)
 
@@ -156,6 +161,8 @@ internal object SettingsReducer {
         is SettingsMsg.MicrosoftSpeechRegionLoaded -> state.copy(microsoftSpeechRegion = msg.region)
 
         is SettingsMsg.AutomaticSummarizationLoaded -> state.copy(automaticSummarizationEnabled = msg.enabled)
+
+        is SettingsMsg.ConfirmFileRemovalLoaded -> state.copy(confirmFileRemoval = msg.enabled)
 
         is SettingsMsg.BackgroundShareSummaryNotificationsLoaded ->
             state.copy(backgroundShareSummaryNotificationsEnabled = msg.enabled)

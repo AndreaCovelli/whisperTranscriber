@@ -26,6 +26,11 @@ interface HistoryRepository {
 
     suspend fun getById(id: Int): TranscriptionHistory?
 
+    fun observeById(id: Int): Flow<TranscriptionHistory?>
+
+    /** The saved transcript or summary, or "" when there is none. */
+    suspend fun getContent(id: Int, field: HistoryContentField): String
+
     suspend fun exportHistory(
         format: HistoryExportFormat,
         temporaryDirectory: File,
@@ -34,17 +39,14 @@ interface HistoryRepository {
 
     suspend fun insert(historyItem: TranscriptionHistory): Int
 
-    suspend fun updateSummary(id: Int, summary: String, summaryProviderName: String, summaryModel: String): Int
+    /** Replaces the transcript and drops summary attempts made from the old text. */
+    suspend fun updateTranscript(id: Int, text: String)
 
-    suspend fun updateSummaryByJobId(jobId: Int, summary: String, summaryProviderName: String, summaryModel: String)
+    /** Clears [field], ends the work that could still fill it, and returns what an undo needs. */
+    suspend fun clearContent(id: Int, field: HistoryContentField): ClearedContent?
 
-    /**
-     * Replaces the transcript and cancels summaries still being generated from the old text. Returns the linked
-     * jobs whose summary ran outside a transcription, so their local work can be stopped.
-     */
-    suspend fun updateTranscript(id: Int, text: String): List<Int>
-
-    suspend fun clearContent(id: Int, field: HistoryContentField): List<HistoryJobCleanup>
+    /** Puts [cleared] back unless the field was filled again. */
+    suspend fun restoreContent(cleared: ClearedContent): Boolean
 
     suspend fun deleteById(id: Int): List<HistoryJobCleanup>
 
@@ -52,6 +54,16 @@ interface HistoryRepository {
 }
 
 enum class HistoryContentField { TRANSCRIPT, SUMMARY }
+
+/** Text removed from [historyId]; the provider and model are kept only for summaries. */
+data class ClearedContent(
+    val historyId: Int,
+    val field: HistoryContentField,
+    val text: String,
+    val summaryProviderName: String = "",
+    val summaryModel: String = "",
+    val linkedJobs: List<HistoryJobCleanup> = emptyList(),
+)
 
 data class HistoryJobCleanup(val jobId: Int, val stagedFilePath: String?)
 
@@ -65,6 +77,7 @@ class RoomHistoryRepository @Inject constructor(
     private val db: AppDatabase,
     private val historyDao: TranscriptionHistoryDao,
     private val jobDao: TranscriptionJobDao,
+    private val summaryAttemptDao: SummaryAttemptDao,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : HistoryRepository {
     override fun getPagedHistory(rawQuery: String): Flow<PagingData<TranscriptionHistory>> {
@@ -84,6 +97,16 @@ class RoomHistoryRepository @Inject constructor(
     override suspend fun hasHistory(): Boolean = historyDao.hasHistory()
 
     override suspend fun getById(id: Int): TranscriptionHistory? = historyDao.getById(id)
+
+    override fun observeById(id: Int): Flow<TranscriptionHistory?> = historyDao.observeById(id)
+
+    override suspend fun getContent(id: Int, field: HistoryContentField): String {
+        val item = historyDao.getById(id) ?: return ""
+        return when (field) {
+            HistoryContentField.TRANSCRIPT -> item.text
+            HistoryContentField.SUMMARY -> item.summary
+        }
+    }
 
     override suspend fun exportHistory(
         format: HistoryExportFormat,
@@ -133,52 +156,50 @@ class RoomHistoryRepository @Inject constructor(
 
     override suspend fun insert(historyItem: TranscriptionHistory): Int = historyDao.insert(historyItem).toHistoryId()
 
-    override suspend fun updateSummary(
-        id: Int,
-        summary: String,
-        summaryProviderName: String,
-        summaryModel: String,
-    ): Int = historyDao.updateSummary(id, summary, summaryProviderName, summaryModel)
-
-    override suspend fun updateSummaryByJobId(
-        jobId: Int,
-        summary: String,
-        summaryProviderName: String,
-        summaryModel: String,
-    ) {
-        historyDao.updateSummaryByJobId(jobId, summary, summaryProviderName, summaryModel)
-    }
-
-    override suspend fun updateTranscript(id: Int, text: String): List<Int> = db.withTransaction {
-        val manualSummaryJobIds = jobDao.getManualSummaryJobIdsByHistoryId(id)
-        jobDao.cancelSummarizationByHistoryId(id)
+    override suspend fun updateTranscript(id: Int, text: String) = db.withTransaction {
+        summaryAttemptDao.delete(id)
         historyDao.updateText(id, text)
-        manualSummaryJobIds
     }
 
-    override suspend fun clearContent(id: Int, field: HistoryContentField): List<HistoryJobCleanup> =
-        db.withTransaction {
-            val linkedJobs = jobDao.getJobCleanupByHistoryId(id)
-            linkedJobs.forEach { job ->
-                when (field) {
-                    HistoryContentField.TRANSCRIPT -> jobDao.clearTranscriptionResult(
-                        job.jobId,
-                        System.currentTimeMillis(),
-                    )
+    override suspend fun clearContent(id: Int, field: HistoryContentField): ClearedContent? = db.withTransaction {
+        val item = historyDao.getById(id) ?: return@withTransaction null
+        val linkedJobs = jobDao.getJobCleanupByHistoryId(id)
+        summaryAttemptDao.delete(id)
+        when (field) {
+            HistoryContentField.TRANSCRIPT -> {
+                jobDao.markTranscriptCleared(id, System.currentTimeMillis())
+                historyDao.updateText(id, "")
+                ClearedContent(id, field, item.text, linkedJobs = linkedJobs)
+            }
 
-                    HistoryContentField.SUMMARY -> jobDao.clearSummaryResult(job.jobId, System.currentTimeMillis())
-                }
+            HistoryContentField.SUMMARY -> {
+                jobDao.markSummaryCleared(id, System.currentTimeMillis())
+                historyDao.updateSummary(id, "", "", "")
+                ClearedContent(id, field, item.summary, item.summaryProviderName, item.summaryModel, linkedJobs)
             }
-            when (field) {
-                HistoryContentField.TRANSCRIPT -> historyDao.updateText(id, "")
-                HistoryContentField.SUMMARY -> historyDao.updateSummary(id, "", "", "")
-            }
-            linkedJobs
         }
+    }
 
+    override suspend fun restoreContent(cleared: ClearedContent): Boolean = db.withTransaction {
+        when (cleared.field) {
+            HistoryContentField.TRANSCRIPT -> {
+                val restored = historyDao.restoreText(cleared.historyId, cleared.text) > 0
+                if (restored) jobDao.markTranscriptRestored(cleared.historyId)
+                restored
+            }
+
+            HistoryContentField.SUMMARY -> historyDao.restoreSummary(
+                cleared.historyId,
+                cleared.text,
+                cleared.summaryProviderName,
+                cleared.summaryModel,
+            ) > 0
+        }
+    }
+
+    // Deleting a history row also deletes its summary attempt.
     override suspend fun deleteById(id: Int): List<HistoryJobCleanup> = db.withTransaction {
         val linkedJobs = jobDao.getJobCleanupByHistoryId(id)
-        jobDao.invalidateOwnersByHistoryId(id)
         jobDao.deleteByHistoryId(id)
         historyDao.deleteById(id)
         linkedJobs
@@ -186,7 +207,6 @@ class RoomHistoryRepository @Inject constructor(
 
     override suspend fun deleteAll(): List<HistoryJobCleanup> = db.withTransaction {
         val linkedJobs = jobDao.getAllHistoryLinkedJobCleanup()
-        jobDao.invalidateAllHistoryLinkedOwners()
         jobDao.deleteAllWithHistory()
         historyDao.deleteAllHistory()
         linkedJobs
