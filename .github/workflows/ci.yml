@@ -85,8 +85,9 @@ jobs:
             .github/scripts/device_results.py
             app/build.gradle.kts
             app/schemas/**
-            app/src/androidTest/java/**
-            app/src/main/**
+            app/src/**
+            !app/src/androidTest/export/**
+            !app/src/test/**
             gradle/**
             *.gradle.kts
             gradle.properties
@@ -115,7 +116,9 @@ jobs:
             gradle.properties
             gradlew
             mise.lock
-            ${{ github.event_name != 'pull_request' && 'app/src/main/**' || '' }}
+            ${{ github.event_name != 'pull_request' && 'app/src/**' || '' }}
+            !app/src/androidTest/java/**
+            !app/src/test/**
 
       - name: List the device suites to run
         id: suites
@@ -241,8 +244,9 @@ jobs:
         timeout-minutes: 10
         run: |
           ./gradlew pixel6Api34DebugAndroidTest --console=plain "$GPU"
-          python3 .github/scripts/device_results.py "$RESULTS/debug" app/src/androidTest/java \
-            --except NotificationPermissionRecreationInstrumentedTest
+          python3 .github/scripts/device_results.py "$RESULTS/debug" app/src/androidTest \
+            --except NotificationPermissionRecreationInstrumentedTest \
+            --except HistoryExportInstrumentedTest
 
       - name: Verify the minified history export
         if: matrix.suite == 'minifiedSmoke'

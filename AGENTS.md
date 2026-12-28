@@ -293,7 +293,7 @@ checks and report exactly what was not run and why.
   request or, on main, since the last commit that passed. Add any new input of a check to
   its list. Manual runs execute everything.
 - Pull requests run `minifiedSmoke` only for R8, export, and build changes; main also runs
-  it for any other change in `app/src/main`. Main skips a device suite that passed in the
+  it for any other change in `app/src` except JVM and debug device tests. Main skips a device suite that passed in the
   pull request on the same files.
 - Edits to `ci.yml` alone start no emulators. Run CI manually on the branch after changing
   the device job.

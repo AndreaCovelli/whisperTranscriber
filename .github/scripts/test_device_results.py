@@ -16,7 +16,7 @@ class ExportTest {
     fun first() = runBlocking {
     }
 
-    @Test(timeout = 5_000)
+    @org.junit.Test(timeout = 5_000)
     fun second() {
     }
 

@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 # Class declarations start a line; the annotations and modifiers of a test may precede `fun`.
-DECLARATION = re.compile(r"^(?:\w+ )*class (\w+)|@Test\b[^{}]*?\bfun (\w+)", re.MULTILINE)
+DECLARATION = re.compile(r"^(?:\w+ )*class (\w+)|@(?:org\.junit\.)?Test\b[^{}]*?\bfun (\w+)", re.MULTILINE)
 
 
 def declared(sources):
