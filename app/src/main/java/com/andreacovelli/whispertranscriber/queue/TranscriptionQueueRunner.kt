@@ -33,7 +33,7 @@ class TranscriptionQueueRunner @Inject constructor(
     private val repository: TranscriptionRepository,
     private val executionRunner: TranscriptionExecutionRunner,
     private val executionCoordinator: QueueExecutionCoordinator,
-    private val operations: JobOperationRegistry,
+    private val operations: OperationRegistry,
     private val scheduler: QueueScheduler,
     private val backgroundShareNotifier: BackgroundShareNotifier,
 ) {
@@ -124,7 +124,7 @@ class TranscriptionQueueRunner @Inject constructor(
     /** Waits if the file still needs an attempt; cancelling or deleting it ends the wait early. */
     private suspend fun waitBeforeNextAttempt(jobId: Int) {
         try {
-            operations.track(jobId) {
+            operations.track(OperationKey.Transcription(jobId)) {
                 val job = repository.getWaitingJob(jobId)
                 if (job != null) delay(retryDelayMillis(job.retryCount))
             }

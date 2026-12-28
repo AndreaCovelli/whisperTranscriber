@@ -4,6 +4,7 @@ import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -18,7 +19,8 @@ import com.andreacovelli.whispertranscriber.history.HistoryDateBucket
 import com.andreacovelli.whispertranscriber.history.HistoryListRow
 import com.andreacovelli.whispertranscriber.history.historyDateHeader
 import com.andreacovelli.whispertranscriber.history.historyListItem
-import com.andreacovelli.whispertranscriber.ui.components.HistoryItemCardActions
+import com.andreacovelli.whispertranscriber.history.toPreview
+import com.andreacovelli.whispertranscriber.ui.components.SavedTextActions
 import com.andreacovelli.whispertranscriber.ui.screens.HistoryRowList
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -56,22 +58,11 @@ class HistoryGroupedListInstrumentedTest {
                 Column(modifier = Modifier.width(360.dp)) {
                     HistoryRowList(
                         pagedItems = pagedItems,
-                        searchTokens = emptyList(),
-                        expandedIds = emptySet(),
-                        onExpandedIdsChange = {},
-                        actionFactory = {
-                            HistoryItemCardActions(
-                                copyTranscript = {},
-                                copySummary = {},
-                                clearTranscript = {},
-                                clearSummary = {},
-                                delete = {},
-                                shareTranscript = {},
-                                shareSummary = {},
-                                saveTranscript = {},
-                                saveSummary = {},
-                            )
-                        },
+                        listState = rememberLazyListState(),
+                        selectedId = null,
+                        textActions = SavedTextActions(copy = { _, _ -> }, share = { _, _ -> }),
+                        onOpen = {},
+                        onDelete = {},
                     )
                 }
             }
@@ -104,8 +95,8 @@ class HistoryGroupedListInstrumentedTest {
     ): List<HistoryListRow> = buildList {
         var previousBucket: HistoryDateBucket? = null
         items.forEach { history ->
-            val item = historyListItem(history, currentDate, zoneId)
-            historyDateHeader(previousBucket, item.bucket, item.history.id)?.let(::add)
+            val item = historyListItem(history.toPreview(matcher = null), currentDate, zoneId)
+            historyDateHeader(previousBucket, item.bucket, item.preview.id)?.let(::add)
             add(item)
             previousBucket = item.bucket
         }

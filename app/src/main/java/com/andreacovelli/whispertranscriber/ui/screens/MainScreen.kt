@@ -1,7 +1,6 @@
 package com.andreacovelli.whispertranscriber.ui.screens
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,8 +21,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,16 +38,17 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.Clipboard
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -54,40 +57,103 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.UserMessage
-import com.andreacovelli.whispertranscriber.data.HistoryContentField
-import com.andreacovelli.whispertranscriber.history.suggestedTextExportFileName
+import com.andreacovelli.whispertranscriber.recording.RecordingState
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_RETRY_SCHEDULED
 import com.andreacovelli.whispertranscriber.ui.asString
 import com.andreacovelli.whispertranscriber.ui.components.MainActionButtons
-import com.andreacovelli.whispertranscriber.ui.components.SummaryStyleChoices
-import com.andreacovelli.whispertranscriber.ui.components.TextSaveTarget
 import com.andreacovelli.whispertranscriber.ui.components.TranscriptionJobCard
 import com.andreacovelli.whispertranscriber.ui.components.TranscriptionJobCardActions
 import com.andreacovelli.whispertranscriber.ui.components.providerDisplayLabel
-import com.andreacovelli.whispertranscriber.ui.components.rememberTextFileSaveLauncher
-import com.andreacovelli.whispertranscriber.ui.copyTextWithFeedback
+import com.andreacovelli.whispertranscriber.ui.components.rememberSavedTextActions
 import com.andreacovelli.whispertranscriber.ui.main.JobRevealRequest
 import com.andreacovelli.whispertranscriber.ui.main.MainMsg
 import com.andreacovelli.whispertranscriber.ui.main.MainUiState
 import com.andreacovelli.whispertranscriber.ui.main.MainViewModel
 import com.andreacovelli.whispertranscriber.ui.main.TranscriptionJobState
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import com.andreacovelli.whispertranscriber.ui.reader.HistoryUndoViewModel
+import com.andreacovelli.whispertranscriber.ui.reader.ListWithReader
+import com.andreacovelli.whispertranscriber.ui.reader.rememberReaderNavigator
+
+@Composable
+fun MainScreen(
+    viewModel: MainViewModel,
+    undoViewModel: HistoryUndoViewModel,
+    onNavigateToHistory: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val navigator = rememberReaderNavigator()
+    val textActions = rememberSavedTextActions(viewModel::loadText, viewModel::shareText)
+
+    // A file to reveal is in the list, which the reader may cover.
+    LaunchedEffect(uiState.jobRevealRequest?.token) { if (uiState.jobRevealRequest != null) navigator.showList() }
+
+    ListWithReader(navigator = navigator, undoViewModel = undoViewModel) { snackbarHost ->
+        Scaffold(
+            topBar = { MainTopBar(onNavigateToHistory, onNavigateToSettings) },
+            snackbarHost = snackbarHost,
+            floatingActionButton = { MainActions(uiState.recording, viewModel::dispatch) },
+        ) { paddingValues ->
+            MainJobList(
+                uiState = uiState,
+                listState = listState,
+                modifier = Modifier.padding(paddingValues),
+                onNavigateToSettings = onNavigateToSettings,
+                onClearCompleted = { viewModel.dispatch(MainMsg.ClearCompletedJobs) },
+                onJobRevealHandled = { requestToken -> viewModel.dispatch(MainMsg.JobRevealHandled(requestToken)) },
+            ) { job ->
+                TranscriptionJobCard(
+                    job = job,
+                    selected = job.historyId != null && job.historyId == navigator.selectedId,
+                    actions = TranscriptionJobCardActions(
+                        open = { job.historyId?.let { navigator.open(it) } },
+                        copy = { field -> job.historyId?.let { textActions.copy(it, field) } },
+                        share = { field -> job.historyId?.let { textActions.share(it, field) } },
+                        retry = { viewModel.dispatch(MainMsg.RetryJob(job.id)) },
+                        stop = { viewModel.dispatch(MainMsg.CancelJob(job.id)) },
+                        remove = { viewModel.dispatch(MainMsg.RemoveJob(job.id)) },
+                    ),
+                )
+            }
+        }
+    }
+    uiState.removalToConfirm?.let { jobId ->
+        RemoveFileDialog(
+            onConfirm = { dontAskAgain -> viewModel.dispatch(MainMsg.ConfirmRemoval(jobId, dontAskAgain)) },
+            onDismiss = { viewModel.dispatch(MainMsg.CancelRemoval) },
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(viewModel: MainViewModel, onNavigateToHistory: () -> Unit, onNavigateToSettings: () -> Unit) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
+private fun MainTopBar(onNavigateToHistory: () -> Unit, onNavigateToSettings: () -> Unit) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.main_title)) },
+        actions = {
+            IconButton(onClick = onNavigateToHistory) {
+                Icon(
+                    painterResource(R.drawable.ic_history),
+                    contentDescription = stringResource(R.string.main_open_history),
+                )
+            }
+            IconButton(onClick = onNavigateToSettings) {
+                Icon(
+                    painterResource(R.drawable.ic_settings),
+                    contentDescription = stringResource(R.string.main_open_settings),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun MainActions(recording: RecordingState, dispatch: (MainMsg) -> Unit) {
     val context = LocalContext.current
-    val listState = rememberLazyListState()
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) viewModel.dispatch(MainMsg.SharedAudioReceived(uris))
-    }
-    val saveTextFile = rememberTextFileSaveLauncher { target, destination ->
-        viewModel.dispatch(MainMsg.SaveJobContent(target.id, target.field, destination))
+        if (uris.isNotEmpty()) dispatch(MainMsg.SharedAudioReceived(uris))
     }
     val canRecord = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
@@ -95,102 +161,60 @@ fun MainScreen(viewModel: MainViewModel, onNavigateToHistory: () -> Unit, onNavi
     val recordingPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
-                viewModel.dispatch(MainMsg.StartRecording)
+                dispatch(MainMsg.StartRecording)
             } else {
                 Toast.makeText(context, R.string.recording_microphone_permission_denied, Toast.LENGTH_LONG).show()
             }
         }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.main_title)) },
-                actions = {
-                    IconButton(onClick = onNavigateToHistory) {
-                        Icon(
-                            painterResource(R.drawable.ic_history),
-                            contentDescription = stringResource(R.string.main_open_history),
-                        )
-                    }
-                    IconButton(onClick = onNavigateToSettings) {
-                        Icon(
-                            painterResource(R.drawable.ic_settings),
-                            contentDescription = stringResource(R.string.main_open_settings),
-                        )
-                    }
-                },
-            )
+    MainActionButtons(
+        recording = recording,
+        canRecord = canRecord,
+        onRecord = {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                dispatch(MainMsg.StartRecording)
+            } else {
+                recordingPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         },
-        floatingActionButton = {
-            MainActionButtons(
-                recording = uiState.recording,
-                canRecord = canRecord,
-                onRecord = {
-                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                        PackageManager.PERMISSION_GRANTED
-                    if (granted) {
-                        viewModel.dispatch(MainMsg.StartRecording)
-                    } else {
-                        recordingPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                },
-                onStopRecording = { viewModel.dispatch(MainMsg.StopRecording) },
-                onDiscardRecording = { viewModel.dispatch(MainMsg.DiscardRecording) },
-                onPickAudio = { audioPicker.launch(arrayOf(AUDIO_MIME_TYPE_FILTER)) },
-            )
-        },
-    ) { paddingValues ->
-        MainScreenContent(
-            viewModel = viewModel,
-            paddingValues = paddingValues,
-            uiState = uiState,
-            onNavigateToSettings = onNavigateToSettings,
-            onClearCompleted = { viewModel.dispatch(MainMsg.ClearCompletedJobs) },
-            clipboard = clipboard,
-            scope = scope,
-            context = context,
-            listState = listState,
-            onSaveText = saveTextFile,
-            onJobRevealHandled = { requestToken ->
-                viewModel.dispatch(MainMsg.JobRevealHandled(requestToken))
-            },
-        )
-    }
+        onStopRecording = { dispatch(MainMsg.StopRecording) },
+        onDiscardRecording = { dispatch(MainMsg.DiscardRecording) },
+        onPickAudio = { audioPicker.launch(arrayOf(AUDIO_MIME_TYPE_FILTER)) },
+    )
 }
 
 @Composable
-private fun MainScreenContent(
-    viewModel: MainViewModel,
-    paddingValues: PaddingValues,
-    uiState: MainUiState,
-    onNavigateToSettings: () -> Unit,
-    onClearCompleted: () -> Unit,
-    clipboard: Clipboard,
-    scope: CoroutineScope,
-    context: Context,
-    listState: LazyListState,
-    onSaveText: (TextSaveTarget, String) -> Unit,
-    onJobRevealHandled: (Long) -> Unit,
-) {
-    MainJobList(
-        uiState = uiState,
-        listState = listState,
-        modifier = Modifier.padding(paddingValues),
-        onNavigateToSettings = onNavigateToSettings,
-        onClearCompleted = onClearCompleted,
-        onJobRevealHandled = onJobRevealHandled,
-    ) { job ->
-        MainJobCard(
-            viewModel = viewModel,
-            job = job,
-            canSummarize = uiState.providerSummary.canSummarize,
-            summaryStyleChoices = uiState.providerSummary.summaryStyleChoices,
-            clipboard = clipboard,
-            scope = scope,
-            context = context,
-            onSaveText = onSaveText,
-        )
-    }
+internal fun RemoveFileDialog(onConfirm: (dontAskAgain: Boolean) -> Unit, onDismiss: () -> Unit) {
+    var dontAskAgain by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.remove_file_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.remove_file_body))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = dontAskAgain, role = Role.Checkbox, onValueChange = { dontAskAgain = it })
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Checkbox(checked = dontAskAgain, onCheckedChange = null)
+                    Text(stringResource(R.string.remove_file_dont_ask_again))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(dontAskAgain) }) {
+                Text(stringResource(R.string.remove_file_confirm), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }
 
 @Composable
@@ -241,7 +265,7 @@ internal fun MainJobList(
         if (uiState.jobs.isEmpty()) {
             item { EmptyJobsState() }
         } else {
-            if (uiState.jobs.any { !it.isRunning && !it.isQueuedLike() }) {
+            if (uiState.jobs.any(TranscriptionJobState::isClearable)) {
                 item { ClearCompletedRow(onClick = onClearCompleted) }
             }
             items(uiState.jobs, key = { it.id }) { job ->
@@ -259,11 +283,14 @@ internal fun resolveMainJobItemIndex(uiState: MainUiState, jobId: Int): Int? {
     if (uiState.batchProgressState != null) {
         itemIndex += 1
     }
-    if (uiState.jobs.any { !it.isRunning && !it.isQueuedLike() }) {
+    if (uiState.jobs.any(TranscriptionJobState::isClearable)) {
         itemIndex += 1
     }
     return itemIndex + jobIndex
 }
+
+// Matches TranscriptionJobDao.getCompletedJobs.
+private fun TranscriptionJobState.isClearable(): Boolean = !isRunning && !isQueuedLike() && !losesAudioWhenRemoved
 
 private fun TranscriptionJobState.isQueuedLike(): Boolean =
     status == JOB_STATUS_QUEUED || status == JOB_STATUS_RETRY_SCHEDULED
@@ -272,32 +299,6 @@ private const val MAIN_LIST_FIXED_HEADER_COUNT = 2
 
 // Matches the share-intent filters in the manifest.
 private const val AUDIO_MIME_TYPE_FILTER = "audio/*"
-
-@Composable
-private fun MainJobCard(
-    viewModel: MainViewModel,
-    job: TranscriptionJobState,
-    canSummarize: Boolean,
-    summaryStyleChoices: SummaryStyleChoices,
-    clipboard: Clipboard,
-    scope: CoroutineScope,
-    context: Context,
-    onSaveText: (TextSaveTarget, String) -> Unit,
-) {
-    TranscriptionJobCard(
-        job = job,
-        canSummarize = canSummarize,
-        summaryStyleChoices = summaryStyleChoices,
-        actions = rememberJobActions(
-            job = job,
-            viewModel = viewModel,
-            clipboard = clipboard,
-            scope = scope,
-            context = context,
-            onSaveText = onSaveText,
-        ),
-    )
-}
 
 @Composable
 private fun ProviderSummaryCard(
@@ -420,74 +421,5 @@ private fun ClearCompletedRow(onClick: () -> Unit) {
         TextButton(onClick = onClick) {
             Text(stringResource(R.string.main_clear_completed))
         }
-    }
-}
-
-@Composable
-private fun rememberJobActions(
-    job: TranscriptionJobState,
-    viewModel: MainViewModel,
-    clipboard: Clipboard,
-    scope: CoroutineScope,
-    context: Context,
-    onSaveText: (TextSaveTarget, String) -> Unit,
-): TranscriptionJobCardActions {
-    val shareTranscriptTitle = stringResource(R.string.share_transcription_title)
-    val shareSummaryTitle = stringResource(R.string.share_summary_title)
-    return remember(
-        job.id,
-        job.displayName,
-        job.transcript,
-        job.summary,
-        viewModel,
-        clipboard,
-        scope,
-        context,
-        shareTranscriptTitle,
-        shareSummaryTitle,
-        onSaveText,
-    ) {
-        TranscriptionJobCardActions(
-            summarize = { viewModel.dispatch(MainMsg.SummarizeJob(job.id)) },
-            clearSummary = { viewModel.dispatch(MainMsg.ClearSummary(job.id)) },
-            clearTranscript = { viewModel.dispatch(MainMsg.ClearTranscript(job.id)) },
-            copyTranscript = {
-                scope.launch {
-                    copyTextWithFeedback(context, clipboard, job.transcript, R.string.main_copied_transcript)
-                }
-            },
-            copySummary = {
-                scope.launch {
-                    copyTextWithFeedback(context, clipboard, job.summary, R.string.main_copied_summary)
-                }
-            },
-            shareTranscript = { scope.launch { shareText(viewModel, context, job.transcript, shareTranscriptTitle) } },
-            shareSummary = { scope.launch { shareText(viewModel, context, job.summary, shareSummaryTitle) } },
-            saveTranscript = {
-                onSaveText(
-                    TextSaveTarget(job.id, HistoryContentField.TRANSCRIPT),
-                    suggestedTextExportFileName(job.displayName, HistoryContentField.TRANSCRIPT),
-                )
-            },
-            saveSummary = {
-                onSaveText(
-                    TextSaveTarget(job.id, HistoryContentField.SUMMARY),
-                    suggestedTextExportFileName(job.displayName, HistoryContentField.SUMMARY),
-                )
-            },
-            retryTranscription = { viewModel.dispatch(MainMsg.RetryJob(job.id)) },
-            retrySummary = { viewModel.dispatch(MainMsg.SummarizeJob(job.id)) },
-            cancel = { viewModel.dispatch(MainMsg.CancelJob(job.id)) },
-            cancelTranscription = { viewModel.dispatch(MainMsg.CancelJob(job.id)) },
-            cancelSummary = { viewModel.dispatch(MainMsg.CancelSummary(job.id)) },
-            delete = { viewModel.dispatch(MainMsg.DeleteJob(job.id)) },
-            summarizeWithStyle = { style -> viewModel.dispatch(MainMsg.SummarizeJob(job.id, style)) },
-        )
-    }
-}
-
-private suspend fun shareText(viewModel: MainViewModel, context: Context, text: String, title: String) {
-    if (!viewModel.shareText(text, title, context::startActivity)) {
-        Toast.makeText(context, R.string.text_share_failed, Toast.LENGTH_SHORT).show()
     }
 }

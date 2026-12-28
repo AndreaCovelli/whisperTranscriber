@@ -54,6 +54,7 @@ class SettingsViewModel @Inject constructor(
         observe(settings.geminiApiKeyStateFlow, SettingsMsg::GeminiApiKeyStateChanged)
         observe(settings.microsoftSpeechRegionFlow, SettingsMsg::MicrosoftSpeechRegionLoaded)
         observe(settings.automaticSummarizationFlow, SettingsMsg::AutomaticSummarizationLoaded)
+        observe(settings.confirmFileRemovalFlow, SettingsMsg::ConfirmFileRemovalLoaded)
         observe(
             settings.backgroundShareSummaryNotificationsEnabledFlow,
             SettingsMsg::BackgroundShareSummaryNotificationsLoaded,
@@ -62,6 +63,25 @@ class SettingsViewModel @Inject constructor(
 
     fun dispatch(msg: SettingsMsg) {
         reduce(msg)
+        when (msg) {
+            is SettingsMsg.SetMicrosoftSpeechRegion -> updateMicrosoftSpeechRegion(msg.region)
+            is SettingsMsg.SaveMicrosoftSpeechKey -> validateAndSaveKey(msg.key, isGemini = false)
+            is SettingsMsg.SaveGeminiKey -> validateAndSaveKey(msg.key, isGemini = true)
+            is SettingsMsg.ValidateTranscriptionModel -> validateCustomGeminiModel(msg.modelName, isSummarizer = false)
+            is SettingsMsg.ValidateSummarizerModel -> validateCustomGeminiModel(msg.modelName, isSummarizer = true)
+            SettingsMsg.ResetMicrosoftSpeechRegionValidation -> microsoftRegionValidationJob?.cancel()
+            SettingsMsg.ResetTranscriptionModelValidation -> transcriptionModelValidationJob?.cancel()
+            SettingsMsg.ResetSummarizerModelValidation -> summarizerModelValidationJob?.cancel()
+            SettingsMsg.ResetMicrosoftSpeechKeyValidation -> resetKeyValidation(isGemini = false)
+            SettingsMsg.ResetGeminiKeyValidation -> resetKeyValidation(isGemini = true)
+            SettingsMsg.ForgetMicrosoftSpeechKey -> forgetApiKey(isGemini = false)
+            SettingsMsg.ForgetGeminiKey -> forgetApiKey(isGemini = true)
+            else -> savePreference(msg)
+        }
+    }
+
+    /** Stores the choices that need no validation. */
+    private fun savePreference(msg: SettingsMsg) {
         when (msg) {
             is SettingsMsg.SetProvider -> launchSafely { settings.saveProvider(msg.provider) }
 
@@ -73,6 +93,8 @@ class SettingsViewModel @Inject constructor(
 
             is SettingsMsg.SetBackgroundShareSummaryNotificationsEnabled ->
                 launchSafely { settings.saveBackgroundShareSummaryNotificationsEnabled(msg.enabled) }
+
+            is SettingsMsg.SetConfirmFileRemoval -> launchSafely { settings.saveConfirmFileRemoval(msg.enabled) }
 
             is SettingsMsg.SetSpeakerDiarization -> launchSafely { settings.saveSpeakerDiarization(msg.enabled) }
 
@@ -87,30 +109,6 @@ class SettingsViewModel @Inject constructor(
             is SettingsMsg.SetSummaryStyle -> launchSafely { settings.saveSummaryStyle(msg.style) }
 
             is SettingsMsg.SetSummaryCustomPrompt -> launchSafely { settings.saveSummaryCustomPrompt(msg.prompt) }
-
-            is SettingsMsg.SetMicrosoftSpeechRegion -> updateMicrosoftSpeechRegion(msg.region)
-
-            is SettingsMsg.SaveMicrosoftSpeechKey -> validateAndSaveKey(msg.key, isGemini = false)
-
-            is SettingsMsg.SaveGeminiKey -> validateAndSaveKey(msg.key, isGemini = true)
-
-            is SettingsMsg.ValidateTranscriptionModel -> validateCustomGeminiModel(msg.modelName, isSummarizer = false)
-
-            is SettingsMsg.ValidateSummarizerModel -> validateCustomGeminiModel(msg.modelName, isSummarizer = true)
-
-            SettingsMsg.ResetMicrosoftSpeechRegionValidation -> microsoftRegionValidationJob?.cancel()
-
-            SettingsMsg.ResetTranscriptionModelValidation -> transcriptionModelValidationJob?.cancel()
-
-            SettingsMsg.ResetSummarizerModelValidation -> summarizerModelValidationJob?.cancel()
-
-            SettingsMsg.ResetMicrosoftSpeechKeyValidation -> resetKeyValidation(isGemini = false)
-
-            SettingsMsg.ResetGeminiKeyValidation -> resetKeyValidation(isGemini = true)
-
-            SettingsMsg.ForgetMicrosoftSpeechKey -> forgetApiKey(isGemini = false)
-
-            SettingsMsg.ForgetGeminiKey -> forgetApiKey(isGemini = true)
 
             else -> Unit
         }

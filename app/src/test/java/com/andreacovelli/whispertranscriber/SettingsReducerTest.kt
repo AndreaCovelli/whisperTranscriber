@@ -11,6 +11,7 @@ import com.andreacovelli.whispertranscriber.ui.settings.SettingsMsg
 import com.andreacovelli.whispertranscriber.ui.settings.SettingsReducer
 import com.andreacovelli.whispertranscriber.ui.settings.SettingsUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -59,6 +60,15 @@ class SettingsReducerTest {
 
         assertEquals(SummaryStyle.CUSTOM, state.summaryStyle)
         assertEquals("List open questions", state.summaryCustomPrompt)
+    }
+
+    @Test
+    fun fileRemovalConfirmation_isOnUntilTurnedOff() {
+        val loaded = SettingsReducer.reduce(SettingsUiState(), SettingsMsg.ConfirmFileRemovalLoaded(false))
+
+        assertTrue(SettingsUiState().confirmFileRemoval)
+        assertFalse(loaded.confirmFileRemoval)
+        assertTrue(SettingsReducer.reduce(loaded, SettingsMsg.SetConfirmFileRemoval(true)).confirmFileRemoval)
     }
 
     @Test

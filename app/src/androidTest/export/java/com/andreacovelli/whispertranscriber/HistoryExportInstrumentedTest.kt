@@ -70,7 +70,8 @@ class HistoryExportInstrumentedTest {
                 }
             }, Runnable::run)
             .build()
-        repository = RoomHistoryRepository(db, db.transcriptionHistoryDao(), db.transcriptionJobDao())
+        repository =
+            RoomHistoryRepository(db, db.transcriptionHistoryDao(), db.transcriptionJobDao(), db.summaryAttemptDao())
     }
 
     @Test

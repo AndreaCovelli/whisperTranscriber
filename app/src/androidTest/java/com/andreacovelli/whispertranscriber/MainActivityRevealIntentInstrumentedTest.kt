@@ -1,9 +1,7 @@
 package com.andreacovelli.whispertranscriber
 
-import android.Manifest
 import android.content.Intent
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,7 +13,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.andreacovelli.whispertranscriber.ui.main.MainViewModel
 import org.junit.After
 import org.junit.Before
-import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,28 +22,16 @@ class MainActivityRevealIntentInstrumentedTest {
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
+    private val launcher = MainActivityLauncher(composeRule)
     private lateinit var activity: MainActivity
 
     @Before
     fun launchMainActivity() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        activity = instrumentation.startActivitySync(
-            Intent(instrumentation.targetContext, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-        ) as MainActivity
-        instrumentation.waitForIdleSync()
+        activity = launcher.launch()
     }
 
     @After
-    fun finishSingleTaskActivity() {
-        composeRule.runOnUiThread {
-            activity.finishAndRemoveTask()
-        }
-        // The system destroys a finishing activity only after the next one reports idle, with a 10 s
-        // idle-timeout fallback, so a busy emulator can exceed waitUntil's default 1 s.
-        composeRule.waitUntil(DESTROY_TIMEOUT_MILLIS) { activity.isDestroyed }
-    }
+    fun finishSingleTaskActivity() = launcher.close()
 
     @Test
     fun foregroundShareReceivedFromSettings_returnsToMainImmediately() {
@@ -114,21 +99,6 @@ class MainActivityRevealIntentInstrumentedTest {
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         composeRule.runOnUiThread {
             InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(activity, intent)
-        }
-    }
-
-    companion object {
-        private const val DESTROY_TIMEOUT_MILLIS = 15_000L
-
-        @JvmStatic
-        @BeforeClass
-        fun grantNotificationPermission() {
-            val instrumentation = InstrumentationRegistry.getInstrumentation()
-            val packageName = instrumentation.targetContext.packageName
-            val descriptor = instrumentation.uiAutomation.executeShellCommand(
-                "pm grant $packageName ${Manifest.permission.POST_NOTIFICATIONS}",
-            )
-            ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
         }
     }
 }

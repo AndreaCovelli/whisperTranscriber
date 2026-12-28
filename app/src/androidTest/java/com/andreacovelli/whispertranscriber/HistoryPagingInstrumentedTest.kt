@@ -15,9 +15,7 @@ import com.andreacovelli.whispertranscriber.ui.TextTransfer
 import com.andreacovelli.whispertranscriber.ui.history.HistoryViewModel
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +61,8 @@ class HistoryPagingInstrumentedTest {
                     fixture.queue,
                     TextTransfer(context, Dispatchers.IO),
                     source,
-                    CoroutineScope(SupervisorJob()),
+                    fixture.undoableHistory,
+                    Dispatchers.IO,
                 )
             val rows = MutableStateFlow<List<HistoryListRow>>(emptyList())
             val differ = AsyncPagingDataDiffer(

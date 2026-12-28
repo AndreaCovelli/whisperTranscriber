@@ -15,10 +15,11 @@ Share one or more audio files from a file manager or audio player, pick them in 
 - **Speaker labels** — optionally label distinguishable speakers in Microsoft MAI Transcribe or Gemini transcripts
 - **Clean transcripts** — optionally leave out filler words and, where possible, false starts
 - **Background sharing** — stay in the sharing app while audio is queued, and receive the transcript or summary in a result notification
-- **Transcription history** — all transcripts are saved locally in a searchable Room database
+- **Transcription history** — all transcripts are saved locally in a searchable Room database, and open in a reader with find-in-text
 - **Secure key storage** — API keys are encrypted with AES-256-GCM via Android Keystore and never stored in plaintext
 - **Automatic audio conversion** — unsupported formats and Microsoft WAV inputs are converted to 16 kHz mono WAV using Android MediaCodec decoders
-- **Copy & share** — copy or share any transcript or summary to any app installed on the device
+- **Copy, share & undo** — copy or share any transcript or summary to any app installed on the device, and take back a deletion or clearing
+- **Large screens** — the list and the reader are side by side on tablets and unfolded foldables
 
 ---
 
@@ -184,7 +185,7 @@ that is already queued; existing transcripts are not summarized retroactively. A
 and manual summaries keep running in the background after you leave the app. **Summary Style**
 shapes summaries as an automatic summary, key points, action items, meeting minutes, or by
 your own prompt; queued audio keeps the style chosen when it was queued, like the summarizer
-model. On a job card, the menu next to **Summarize** picks a different style for that one
+model. In the reader, the menu next to **Summarize** picks a different style for that one
 summary, and **Summarize again** replaces an existing summary in any style. **Speaker Diarization**
 is available for Microsoft MAI Transcribe 2.5 and Gemini transcription and labels
 speakers when they can be distinguished.
@@ -257,11 +258,15 @@ still depends on the device's decoder support.
 
 ### Main
 
-The main screen shows every active job and up to the 100 most recent terminal cards. Terminal cards are retained for 30 days; transcription history remains until the user explicitly deletes it. Failed or cancelled jobs can be retried while staged audio remains available and the queue has capacity. Share the audio again to create a new transcription after success.
+The main screen shows every active job and up to the 100 most recent terminal cards. Terminal cards are retained for 30 days; transcription history remains until the user explicitly deletes it. Failed or cancelled jobs can be retried while staged audio remains available and the queue has capacity. Tapping a finished file opens its transcript in the reader, and **Remove from list** takes only the card away. Removing a file that was not transcribed also deletes the app's copy of its audio, so the app asks first; **Ask Before Removing Files** in Settings controls the question. **Clear completed** therefore leaves failed or cancelled files that still hold their audio. Share the audio again to create a new transcription after success.
 
 ### History
 
-A searchable list of all past transcriptions. Each item can be expanded to reveal the full text and any summary. Transcripts can be corrected with **Edit transcript**; search uses the corrected text, and an existing summary is left as it was. Clearing a transcript preserves its summary and metadata. Clearing either field cancels pending summarization so late results cannot restore cleared content. Items transcribed by this version also show the provider, the recording length, the original file size, and whether the transcript has speaker labels; older items leave these details blank. Individual items or the entire history can be deleted. Deleting one item offers **Undo** for a few seconds; the item and its linked job card are removed only when that offer ends. Deleting all history asks for confirmation instead. TXT, CSV, and JSON exports read a consistent database snapshot and include the provider and the same recording details.
+A searchable list of all past transcriptions. Search ignores case and accents, and each result shows the part that matched. Tapping an item opens it in the reader, at the first match after a search.
+
+### Reader
+
+Shows a transcript and its summary in separate tabs, from Main and from History. It is the place to find words in the text, create or stop a summary, correct the transcript with **Edit transcript**, save a text to a file, and clear or delete. Search uses a corrected transcript, and an existing summary is left as it was. Clearing a transcript preserves its summary and metadata, and the latest deletion or clearing can be undone for about ten seconds. On windows at least 840 dp wide the reader is beside the list. Clearing either field cancels pending summarization so late results cannot restore cleared content. Items transcribed by this version also show the provider, the recording length, the original file size, and whether the transcript has speaker labels; older items leave these details blank. Individual items or the entire history can be deleted. Deleting one item offers **Undo** for a few seconds; the item and its linked job card are removed only when that offer ends. Deleting all history asks for confirmation instead. TXT, CSV, and JSON exports read a consistent database snapshot and include the provider and the same recording details.
 
 Text sharing uses inline text below 128 KiB UTF-8 and a temporary text file for larger results. Shared text files expire after 24 hours and are removed during maintenance or the next file share. Oversized clipboard requests show an error with a sharing alternative.
 
@@ -275,10 +280,10 @@ Configure the transcription and summarizer models, manage API keys, enter a Micr
 
 - `MainActivity` hosts Compose navigation; `ShareReceiverActivity` accepts Android share intents through a retained intake ViewModel.
 - `AudioRecordingController` records Ogg-Opus with `MediaRecorder` while `AudioRecordingService` holds a microphone foreground service. Ogg stays readable up to the moment recording was cut off. `RecordingImporter` copies the file to shared storage through `RecordingLibrary`, queues it like a picked file, and deletes the original only once it is queued; at startup it does the same for files an earlier process left behind.
-- Main, Settings, and History ViewModels expose immutable state through `StateFlow` and use unidirectional data flow: screens dispatch messages, pure reducers compute state, and ViewModels run side effects. History uses Room-backed Paging with date grouping.
+- Main, Settings, History, and reader ViewModels expose immutable state through `StateFlow` and use unidirectional data flow: screens dispatch messages, pure reducers compute state, and ViewModels run side effects. History uses Room-backed Paging with date grouping.
 - `TranscriptionQueueService`, `QueueExecutionCoordinator`, and `TranscriptionExecutionRunner` stage, recover, serialize, and persist work.
 - `TranscriptionQueueRunner` works through every waiting file inside one Android user-initiated job (`TranscriptionQueueJobService`), which survives restarts. Android only lets the app start this job while it is visible, so a refused start leaves the files queued and a notification asks the user to open the app. WorkManager runs only the summaries requested by hand.
-- Room stores history, FTS search, and persistent queue state (schema v21). Job progress, errors, and summary errors are stored as message codes and arguments, then translated when shown. Content mutations and claims are transactional; prior-process claims recover independently of surviving scheduler entries.
+- Room stores history, FTS search, and persistent queue state (schema v23). Transcripts and summaries are stored only in history; a job links to its result, and `summary_attempts` holds the running or failed summary of a transcript. Job progress, errors, and summary errors are stored as message codes and arguments, then translated when shown. Content mutations and claims are transactional; prior-process claims recover independently of surviving scheduler entries.
 - `ApiKeyManager` and `KeystoreCrypto` encrypt credentials in DataStore. Provider transports cancel each operation independently.
 - `HardwareAudioConverter` uses MediaExtractor/MediaCodec for 16 kHz mono WAV conversion.
 

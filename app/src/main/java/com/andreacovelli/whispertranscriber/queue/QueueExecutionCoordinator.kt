@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.withLock
 @Singleton
 class QueueExecutionCoordinator @Inject constructor(
     private val repository: TranscriptionRepository,
-    private val operations: JobOperationRegistry = JobOperationRegistry(),
+    private val operations: OperationRegistry = OperationRegistry(),
 ) {
     private val sessionId = UUID.randomUUID().toString()
     private val recoveryMutex = Mutex()
@@ -31,6 +31,6 @@ class QueueExecutionCoordinator @Inject constructor(
 
     suspend fun <T> runSerialized(jobId: Int, block: suspend () -> T): T {
         awaitRecovery()
-        return executionMutex.withLock { operations.track(jobId, block) }
+        return executionMutex.withLock { operations.track(OperationKey.Transcription(jobId), block) }
     }
 }

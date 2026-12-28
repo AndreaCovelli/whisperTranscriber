@@ -1,6 +1,6 @@
 package com.andreacovelli.whispertranscriber
 
-import androidx.room.Room
+import androidx.core.database.getStringOrNull
 import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
@@ -10,10 +10,8 @@ import com.andreacovelli.whispertranscriber.data.AppDatabase
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_ERROR
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_RUNNING
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,32 +49,29 @@ class JobMessageMigrationInstrumentedTest {
             close()
         }
 
-        migrationHelper.runMigrationsAndValidate(databaseName, 16, true, *AppDatabase.MIGRATIONS).close()
+        migrationHelper.runMigrationsAndValidate(databaseName, 16, true, *AppDatabase.MIGRATIONS).use { db ->
+            val jobs = db.query(
+                "SELECT displayName, status, statusMessage, error, summaryError FROM active_jobs",
+            ).use { row ->
+                buildMap {
+                    while (row.moveToNext()) {
+                        put(row.getString(0), List(4) { index -> row.getStringOrNull(index + 1) })
+                    }
+                }
+            }
 
-        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
-            .addMigrations(*AppDatabase.MIGRATIONS)
-            .build()
-        try {
-            val dao = migratedDb.transcriptionJobDao()
-            val jobs = runBlocking { (1..3).mapNotNull { id -> dao.getJobById(id) } }.associateBy { it.displayName }
-
-            val running = jobs.getValue("running.wav")
-            assertEquals(JOB_STATUS_RUNNING, running.status)
-            assertEquals(UserMessage.verbatim("Uploading audio…"), StoredMessages.decode(running.statusMessage))
+            val (runningStatus, runningMessage) = jobs.getValue("running.wav")
+            assertEquals(JOB_STATUS_RUNNING, runningStatus)
+            assertEquals(UserMessage.verbatim("Uploading audio…"), StoredMessages.decode(runningMessage))
 
             val failed = jobs.getValue("failed.wav")
-            assertEquals(JOB_STATUS_ERROR, failed.status)
-            assertNull(failed.statusMessage)
-            assertEquals(UserMessage.verbatim("Provider rejected the audio."), StoredMessages.decode(failed.error))
-            assertEquals(UserMessage.verbatim("Summary failed."), StoredMessages.decode(failed.summaryError))
+            assertEquals(listOf(JOB_STATUS_ERROR, null), failed.take(2))
+            assertEquals(
+                listOf("Provider rejected the audio.", "Summary failed.").map(UserMessage::verbatim),
+                failed.drop(2).map(StoredMessages::decode),
+            )
 
-            val queued = jobs.getValue("queued.wav")
-            assertEquals(JOB_STATUS_QUEUED, queued.status)
-            assertNull(queued.statusMessage)
-            assertNull(queued.error)
-            assertNull(queued.summaryError)
-        } finally {
-            migratedDb.close()
+            assertEquals(listOf(JOB_STATUS_QUEUED, null, null, null), jobs.getValue("queued.wav"))
         }
     }
 

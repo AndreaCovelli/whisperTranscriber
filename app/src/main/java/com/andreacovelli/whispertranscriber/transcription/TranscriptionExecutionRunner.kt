@@ -178,12 +178,7 @@ class TranscriptionExecutionRunner @Inject constructor(
             UserMessage(R.string.transcription_notification_processing, listOf(job.displayName)),
         )
 
-        val durableTranscript = if (job.historyId != null) {
-            repository.getTranscriptForJob(job.id)
-        } else {
-            job.transcript
-        }
-        if (job.historyId != null || durableTranscript.isNotBlank()) {
+        if (job.historyId != null) {
             queuedAudioStore.deleteStagedFile(job.stagedFilePath)
             requireOwnedUpdate(repository.clearStagedFilePath(job.id, executionOwnerId))
             resumePostTranscriptionWork(
@@ -424,25 +419,29 @@ class TranscriptionExecutionRunner @Inject constructor(
         // Re-read the stored config: changing the auto-summary settings rewrites it for unfinished jobs.
         val postTranscriptionWorkSpec = repository.getJob(jobId)?.postTranscriptionWorkSpec()
         if (postTranscriptionWorkSpec?.summarizeAfterTranscription == true) {
-            val summarizationResult = summarizationService.summarize(
+            val summaryError = summarizationService.summarizeFinishedJob(
                 jobId = jobId,
-                settings = postTranscriptionWorkSpec.summarizationSettings,
                 executionOwnerId = executionOwnerId,
-                onStatusUpdate = { statusMessage ->
+                settings = postTranscriptionWorkSpec.summarizationSettings,
+                onStarted = {
                     if (postTranscriptionWorkSpec.notifyResult) {
-                        onProgressNotification(jobId, displayName, statusMessage)
+                        onProgressNotification(
+                            jobId,
+                            displayName,
+                            UserMessage(R.string.transcription_notification_summarizing),
+                        )
                     }
                 },
             )
             requireOwnedUpdate(repository.markRunningAsCompleted(jobId, executionOwnerId))
             if (postTranscriptionWorkSpec.notifyResult) {
-                if (summarizationResult.errorMessage == null) {
+                if (summaryError == null) {
                     storedResultPublisher.publish(jobId, BackgroundShareResultKind.SUMMARY)
                 } else {
                     backgroundShareNotifier.showFailure(
                         jobId = jobId,
                         displayName = displayName,
-                        message = summarizationResult.errorMessage,
+                        message = summaryError,
                     )
                 }
             }

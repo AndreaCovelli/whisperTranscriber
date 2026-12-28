@@ -135,9 +135,9 @@ class HistoryFtsSyncInstrumentedTest {
                 assertEquals(1, cursor.columnCount)
             }
             migratedDb.openHelper.readableDatabase.query(
-                "SELECT summaryModel, batchId, speakerDiarizationEnabled FROM active_jobs",
+                "SELECT batchId, speakerDiarizationEnabled FROM active_jobs",
             ).use { cursor ->
-                assertEquals(3, cursor.columnCount)
+                assertEquals(2, cursor.columnCount)
             }
         } finally {
             migratedDb.close()
@@ -338,12 +338,9 @@ class HistoryFtsSyncInstrumentedTest {
             close()
         }
 
-        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
-            .addMigrations(*AppDatabase.MIGRATIONS)
-            .build()
-
+        val migratedDb = migrationHelper.runMigrationsAndValidate(databaseName, 15, true, *AppDatabase.MIGRATIONS)
         try {
-            migratedDb.openHelper.readableDatabase.query(
+            migratedDb.query(
                 """
                 SELECT status, isRunning, isSummarizing, autoSummaryAttempted,
                        executionOwnerId, summaryAttemptId, summaryStatus, finishedAt

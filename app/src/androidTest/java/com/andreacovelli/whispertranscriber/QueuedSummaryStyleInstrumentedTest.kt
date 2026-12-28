@@ -35,12 +35,13 @@ class QueuedSummaryStyleInstrumentedTest {
         repository = TranscriptionRepository(
             db = db,
             jobDao = db.transcriptionJobDao(),
-            historyDao = db.transcriptionHistoryDao(),
             historyRepository = RoomHistoryRepository(
                 db = db,
                 historyDao = db.transcriptionHistoryDao(),
                 jobDao = db.transcriptionJobDao(),
+                summaryAttemptDao = db.summaryAttemptDao(),
             ),
+            summaryAttemptDao = db.summaryAttemptDao(),
         )
     }
 

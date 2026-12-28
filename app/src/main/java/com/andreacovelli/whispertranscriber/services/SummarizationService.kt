@@ -4,18 +4,18 @@ import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.UserFacingIllegalStateException
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.di.IoDispatcher
-import com.andreacovelli.whispertranscriber.queue.JobOperationRegistry
+import com.andreacovelli.whispertranscriber.queue.OperationKey
+import com.andreacovelli.whispertranscriber.queue.OperationRegistry
 import com.andreacovelli.whispertranscriber.queue.QueueExecutionCoordinator
 import com.andreacovelli.whispertranscriber.security.GenAiClientFactory
 import com.andreacovelli.whispertranscriber.security.useGenAiClient
 import com.andreacovelli.whispertranscriber.settings.ApiKeyManager
 import com.andreacovelli.whispertranscriber.settings.SummarizationSettings
 import com.andreacovelli.whispertranscriber.settings.TranscriptionProvider
+import com.andreacovelli.whispertranscriber.summary.SummaryClaim
+import com.andreacovelli.whispertranscriber.summary.SummaryRepository
 import com.andreacovelli.whispertranscriber.summary.SummaryStyle
-import com.andreacovelli.whispertranscriber.summary.TranscriptionSummarizationRepository
 import com.andreacovelli.whispertranscriber.summary.normalizeSummaryCustomPrompt
-import com.andreacovelli.whispertranscriber.transcription.SUMMARY_STATUS_SUMMARIZING
-import com.andreacovelli.whispertranscriber.transcription.TranscriptionRepository
 import com.andreacovelli.whispertranscriber.transcription.validatedGeminiText
 import com.andreacovelli.whispertranscriber.userMessageOr
 import com.google.genai.errors.ApiException
@@ -31,10 +31,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
-/** [statusMessage] is null when there is nothing new to report, such as an attempt that was not claimed. */
-data class SummarizationResult(val statusMessage: UserMessage?, val errorMessage: UserMessage? = null)
-
-data class SummaryData(val text: String, val model: String)
+private data class SummaryData(val text: String, val model: String)
 
 private data class SummarizerSelection(val provider: TranscriptionProvider, val modelName: String)
 
@@ -141,145 +138,79 @@ internal fun buildGeminiSummaryPrompt(
 @Singleton
 class SummarizationService @Inject constructor(
     private val settings: ApiKeyManager,
-    private val repository: TranscriptionRepository,
-    private val summarizationRepository: TranscriptionSummarizationRepository,
+    private val summaryRepository: SummaryRepository,
     private val genAiClientFactory: GenAiClientFactory,
     private val executionCoordinator: QueueExecutionCoordinator,
-    private val operations: JobOperationRegistry,
+    private val operations: OperationRegistry,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
-    /**
-     * Summarizes a job's transcript. Without [executionOwnerId] this is a user request that may replace
-     * an existing summary; with it, this is the automatic summary of the execution that owns the job.
-     */
-    suspend fun summarize(
-        jobId: Int,
-        settings: SummarizationSettings,
-        executionOwnerId: String? = null,
-        onStatusUpdate: suspend (UserMessage) -> Unit = {},
-    ): SummarizationResult = operations.track(jobId) {
-        summarizeAttempt(jobId, settings, executionOwnerId, onStatusUpdate)
+    /** Summarizes a transcript for the user, replacing its summary. A failure is stored on the attempt. */
+    suspend fun summarizeTranscript(historyId: Int, settings: SummarizationSettings) {
+        operations.track(OperationKey.Summary(historyId)) {
+            summarize(settings, onStarted = {}) { attemptId -> summaryRepository.claimManual(historyId, attemptId) }
+        }
     }
 
-    private suspend fun summarizeAttempt(
+    /**
+     * Runs the automatic summary of the execution that owns the job and returns its failure, or null when it
+     * succeeded or did not run. It belongs to the transcription's operation, so stopping it stops that too.
+     */
+    suspend fun summarizeFinishedJob(
         jobId: Int,
+        executionOwnerId: String,
         settings: SummarizationSettings,
-        executionOwnerId: String?,
-        onStatusUpdate: suspend (UserMessage) -> Unit,
-    ): SummarizationResult {
-        val summarizerSelection = try {
-            resolveSummarizerSelection(settings)
-        } catch (e: IllegalStateException) {
-            val message = e.userMessageOr(R.string.provider_request_failed)
-            return SummarizationResult(statusMessage = message, errorMessage = message)
-        }
+        onStarted: suspend () -> Unit,
+    ): UserMessage? = summarize(settings, onStarted) { attemptId ->
+        summaryRepository.claimAutomatic(jobId, executionOwnerId, attemptId)
+    }
 
+    private suspend fun summarize(
+        settings: SummarizationSettings,
+        onStarted: suspend () -> Unit,
+        claimAttempt: suspend (attemptId: String) -> SummaryClaim?,
+    ): UserMessage? {
         executionCoordinator.awaitRecovery()
         val attemptId = executionCoordinator.ownerId()
-        var summarizingCleared = false
         return try {
-            val claimed = operations.withClaimLock {
-                if (executionOwnerId == null) {
-                    summarizationRepository.claimManualSummary(
-                        jobId,
-                        attemptId,
-                        summarizerSelection.provider.name,
-                        summarizerSelection.modelName,
-                    )
-                } else {
-                    summarizationRepository.claimAutoSummary(
-                        jobId,
-                        executionOwnerId,
-                        attemptId,
-                        summarizerSelection.provider.name,
-                        summarizerSelection.modelName,
-                    )
-                }
+            operations.withClaimLock { claimAttempt(attemptId) }?.let { claim ->
+                onStarted()
+                runAttempt(claim, settings)
             }
-            if (!claimed) return SummarizationResult(statusMessage = null)
-
-            val job = repository.getJob(jobId)
-            if (job == null) {
-                summarizationRepository.invalidateSummaryAttempt(jobId, attemptId)
-                summarizingCleared = true
-                return SummarizationResult(statusMessage = null)
-            }
-
-            val text = repository.getTranscriptForJob(jobId)
-            if (text.isBlank()) {
-                summarizationRepository.invalidateSummaryAttempt(jobId, attemptId)
-                summarizingCleared = true
-                SummarizationResult(
-                    statusMessage = UserMessage(
-                        R.string.summarization_status_nothing_to_summarize,
-                        listOf(job.displayName),
-                    ),
-                )
-            } else {
-                if (!summarizationRepository.updateSummaryStatus(jobId, attemptId, SUMMARY_STATUS_SUMMARIZING)) {
-                    return SummarizationResult(statusMessage = null)
-                }
-                onStatusUpdate(UserMessage(R.string.transcription_notification_summarizing))
-                val apiKey = requireGeminiApiKey()
-                val summary = try {
-                    requestSummary(text, apiKey, summarizerSelection.modelName, settings)
-                } finally {
-                    apiKey.fill('\u0000')
-                }
-                val saved = summarizationRepository.succeedSummarization(
-                    jobId,
-                    attemptId,
-                    summary.text,
-                    summarizerSelection.provider.name,
-                    summary.model,
-                )
-                summarizingCleared = true
-                if (!saved) return SummarizationResult(statusMessage = null)
-                SummarizationResult(statusMessage = UserMessage(R.string.summarization_status_generated))
-            }
-        } catch (e: CancellationException) {
-            withContext(NonCancellable + ioDispatcher) {
-                summarizationRepository.invalidateSummaryAttempt(jobId, attemptId)
-            }
-            summarizingCleared = true
-            throw e
-        } catch (_: ApiException) {
-            val message = UserMessage(R.string.provider_request_failed)
-            summarizationRepository.failSummarization(jobId, attemptId, message)
-            summarizingCleared = true
-            SummarizationResult(UserMessage(R.string.summarization_status_error, listOf(message)), message)
-        } catch (_: GenAiIOException) {
-            val message = UserMessage(R.string.provider_request_failed)
-            summarizationRepository.failSummarization(jobId, attemptId, message)
-            summarizingCleared = true
-            SummarizationResult(UserMessage(R.string.summarization_status_error, listOf(message)), message)
-        } catch (_: IOException) {
-            val message = UserMessage(R.string.provider_request_failed)
-            summarizationRepository.failSummarization(jobId, attemptId, message)
-            summarizingCleared = true
-            SummarizationResult(message, message)
-        } catch (e: IllegalStateException) {
-            val message = e.userMessageOr(R.string.provider_request_failed)
-            summarizationRepository.failSummarization(jobId, attemptId, message)
-            summarizingCleared = true
-            SummarizationResult(message, message)
         } finally {
-            if (!summarizingCleared) {
-                withContext(NonCancellable + ioDispatcher) {
-                    summarizationRepository.invalidateSummaryAttempt(jobId, attemptId)
-                }
-            }
+            // Does nothing once the attempt has ended. A claim may be stored although cancellation hid its result.
+            withContext(NonCancellable + ioDispatcher) { summaryRepository.release(attemptId) }
         }
     }
 
-    suspend fun cancelSummary(jobId: Int): UserMessage {
-        val cancelled = summarizationRepository.cancelSummarization(jobId)
-        operations.cancel(jobId)
-        return if (cancelled) {
-            UserMessage(R.string.summarization_status_cancelled)
-        } else {
-            UserMessage(R.string.summarization_status_nothing_to_stop)
+    private suspend fun runAttempt(claim: SummaryClaim, settings: SummarizationSettings): UserMessage? {
+        val error = try {
+            val summarizer = resolveSummarizerSelection(settings)
+            val apiKey = requireGeminiApiKey()
+            val summary = try {
+                requestSummary(claim.transcript, apiKey, summarizer.modelName, settings)
+            } finally {
+                apiKey.fill('\u0000')
+            }
+            summaryRepository.succeed(claim, summary.text, summarizer.provider.name, summary.model)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: ApiException) {
+            UserMessage(R.string.provider_request_failed)
+        } catch (_: GenAiIOException) {
+            UserMessage(R.string.provider_request_failed)
+        } catch (_: IOException) {
+            UserMessage(R.string.provider_request_failed)
+        } catch (e: IllegalStateException) {
+            e.userMessageOr(R.string.provider_request_failed)
         }
+        // A cancelled attempt has nobody left to report to.
+        return error?.takeIf { summaryRepository.fail(claim, it) }
+    }
+
+    suspend fun cancelSummary(historyId: Int) {
+        summaryRepository.cancel(historyId)
+        operations.cancel(OperationKey.Summary(historyId))
     }
 
     private suspend fun requireGeminiApiKey(): CharArray {

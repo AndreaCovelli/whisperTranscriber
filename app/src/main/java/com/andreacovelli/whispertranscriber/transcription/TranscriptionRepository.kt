@@ -7,11 +7,11 @@ import com.andreacovelli.whispertranscriber.StoredMessages
 import com.andreacovelli.whispertranscriber.UserFacingIllegalStateException
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.data.AppDatabase
-import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.data.HistoryRepository
+import com.andreacovelli.whispertranscriber.data.JobWithResult
+import com.andreacovelli.whispertranscriber.data.SummaryAttemptDao
 import com.andreacovelli.whispertranscriber.data.TranscribedPart
 import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
-import com.andreacovelli.whispertranscriber.data.TranscriptionHistoryDao
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.data.TranscriptionJobDao
 import com.andreacovelli.whispertranscriber.media.AudioChunk
@@ -49,10 +49,10 @@ data class RecordingDetails(val durationMs: Long = 0, val sourceSizeBytes: Long 
 class TranscriptionRepository @Inject constructor(
     private val db: AppDatabase,
     private val jobDao: TranscriptionJobDao,
-    private val historyDao: TranscriptionHistoryDao,
     private val historyRepository: HistoryRepository,
+    private val summaryAttemptDao: SummaryAttemptDao,
 ) {
-    val jobsState: Flow<List<TranscriptionJob>> = jobDao.getAllJobs()
+    val jobsState: Flow<List<JobWithResult>> = jobDao.getAllJobs()
 
     suspend fun addJob(job: TranscriptionJob): Long = jobDao.insert(job)
 
@@ -172,43 +172,18 @@ class TranscriptionRepository @Inject constructor(
                 jobDao.requeueOrphanedExecution(job.id, job.executionOwnerId)
             }
         }
-        jobDao.cancelOrphanedUiSummaries(sessionPrefix)
+        summaryAttemptDao.deleteInterrupted(sessionPrefix)
     }
 
     suspend fun requeueOrphanedExecution(id: Int, ownerId: String): Boolean =
         jobDao.requeueOrphanedExecution(id, ownerId) > 0
 
-    suspend fun clearJobTranscription(jobId: Int): Boolean = clearJobContent(jobId, HistoryContentField.TRANSCRIPT)
-
-    suspend fun clearJobContent(jobId: Int, field: HistoryContentField): Boolean = db.withTransaction {
-        val job = jobDao.getJobById(jobId) ?: return@withTransaction false
-        if (job.historyId != null) {
-            historyRepository.clearContent(job.historyId, field)
-        } else {
-            jobDao.deleteTranscribedParts(jobId)
-            when (field) {
-                HistoryContentField.TRANSCRIPT -> jobDao.clearTranscriptionResult(jobId, System.currentTimeMillis())
-                HistoryContentField.SUMMARY -> jobDao.clearSummaryResult(jobId, System.currentTimeMillis())
-            }
-        }
-        true
-    }
-
-    /** Reads content from the same owner [clearJobContent] writes to: the linked history row, else the job. */
-    suspend fun getJobContent(jobId: Int, field: HistoryContentField): String = db.withTransaction {
-        val job = jobDao.getJobById(jobId) ?: return@withTransaction ""
-        val history = job.historyId?.let { historyDao.getById(it) }
-        when (field) {
-            HistoryContentField.TRANSCRIPT -> history?.text ?: job.transcript
-            HistoryContentField.SUMMARY -> history?.summary ?: job.summary
-        }
-    }
-
     suspend fun getJob(jobId: Int): TranscriptionJob? = jobDao.getJobById(jobId)
 
-    suspend fun hasJobForUri(uri: String): Boolean = jobDao.existsWithUri(uri)
+    /** The job that has saved this transcript but still has follow-up work to do. */
+    suspend fun getUnfinishedJob(historyId: Int): TranscriptionJob? = jobDao.getUnfinishedJobByHistoryId(historyId)
 
-    suspend fun getTranscriptForJob(jobId: Int): String = historyDao.getByJobId(jobId)?.text.orEmpty()
+    suspend fun hasJobForUri(uri: String): Boolean = jobDao.existsWithUri(uri)
 
     /** The next file to transcribe: queued, or waiting for an automatic retry. */
     suspend fun getOldestWaitingJob(): TranscriptionJob? = jobDao.getOldestWaitingJob()
@@ -240,7 +215,7 @@ class TranscriptionRepository @Inject constructor(
         queuedSummaryCustomPrompt: String = "",
     ): RetryResult = db.withTransaction {
         val job = jobDao.getJobById(jobId) ?: return@withTransaction RetryResult.INELIGIBLE_STATUS
-        if (job.status !in setOf(JOB_STATUS_ERROR, JOB_STATUS_CANCELLED) || job.isRunning || job.isSummarizing) {
+        if (job.status !in setOf(JOB_STATUS_ERROR, JOB_STATUS_CANCELLED) || job.isRunning) {
             return@withTransaction RetryResult.INELIGIBLE_STATUS
         }
         val audio = job.stagedFilePath?.takeIf(String::isNotBlank)?.let(::File)
@@ -275,8 +250,10 @@ class TranscriptionRepository @Inject constructor(
         RetryResult.ACCEPTED
     }
 
-    suspend fun cancelJob(jobId: Int, message: UserMessage): Boolean =
+    suspend fun cancelJob(jobId: Int, message: UserMessage): Boolean = db.withTransaction {
+        jobDao.getJobById(jobId)?.historyId?.let { historyId -> summaryAttemptDao.delete(historyId) }
         jobDao.cancelJob(jobId, StoredMessages.encode(message), System.currentTimeMillis()) > 0
+    }
 
     suspend fun invalidateOwners(jobId: Int): Boolean = jobDao.invalidateOwners(jobId) > 0
 

@@ -10,11 +10,18 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** What a local operation works on; job ids and history ids are separate number ranges. */
+sealed interface OperationKey {
+    data class Transcription(val jobId: Int) : OperationKey
+
+    data class Summary(val historyId: Int) : OperationKey
+}
+
 /** Cancels local I/O after persisted owners have been invalidated. */
 @Singleton
-class JobOperationRegistry @Inject constructor() {
+class OperationRegistry @Inject constructor() {
     private val lock = Any()
-    private val operations = mutableMapOf<Int, MutableSet<Job>>()
+    private val operations = mutableMapOf<OperationKey, MutableSet<Job>>()
     private val claimMutex = Mutex()
 
     // Clear operations cancel waiting attempts before allowing another claim to start.
@@ -23,23 +30,23 @@ class JobOperationRegistry @Inject constructor() {
         block()
     }
 
-    suspend fun <T> track(jobId: Int, block: suspend () -> T): T = coroutineScope {
+    suspend fun <T> track(key: OperationKey, block: suspend () -> T): T = coroutineScope {
         val operation = coroutineContext.job
-        synchronized(lock) { operations.getOrPut(jobId) { mutableSetOf() }.add(operation) }
+        synchronized(lock) { operations.getOrPut(key) { mutableSetOf() }.add(operation) }
         try {
             block()
         } finally {
             synchronized(lock) {
-                operations[jobId]?.let { jobs ->
+                operations[key]?.let { jobs ->
                     jobs.remove(operation)
-                    if (jobs.isEmpty()) operations.remove(jobId)
+                    if (jobs.isEmpty()) operations.remove(key)
                 }
             }
         }
     }
 
-    fun cancel(jobId: Int) {
-        val jobs = synchronized(lock) { operations.remove(jobId)?.toList().orEmpty() }
+    fun cancel(key: OperationKey) {
+        val jobs = synchronized(lock) { operations.remove(key)?.toList().orEmpty() }
         jobs.forEach { it.cancel() }
     }
 }

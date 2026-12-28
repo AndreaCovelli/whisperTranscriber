@@ -38,6 +38,8 @@
     <string name="settings_automatic_summarization_body">Summarize completed transcriptions automatically</string>
     <string name="settings_background_share_summary_notifications">Stay in current app when sharing</string>
     <string name="settings_background_share_summary_notifications_body">Queue shared audio in the background and show the result as a notification. If Automatic Summarization is enabled, the notification shows the summary, otherwise the transcription.</string>
+    <string name="settings_confirm_file_removal">Ask Before Removing Files</string>
+    <string name="settings_confirm_file_removal_body">Ask before removing a file that has not been transcribed</string>
     <string name="settings_app_info">App Info</string>
     <string name="settings_microsoft_speech_api_key_title">Microsoft MAI Transcribe Resource Key</string>
     <string name="settings_microsoft_speech_api_key_label">Enter the Speech resource key for your Foundry resource</string>
@@ -124,20 +126,24 @@
     <string name="main_copied_summary">Copied summary</string>
     <string name="share_transcription_title">Share Transcription</string>
     <string name="share_summary_title">Share Summary</string>
-    <string name="save_transcription_title">Save Transcription</string>
-    <string name="save_summary_title">Save Summary</string>
     <string name="clear_summary">Clear summary</string>
     <string name="clear_transcription">Clear transcription</string>
     <string name="copy_type">Copy %1$s</string>
     <string name="delete_item_description">Delete item</string>
-    <string name="delete_job_description">Delete job</string>
     <string name="retry">Retry</string>
-    <string name="retry_description">Retry</string>
     <string name="stop_transcription">Stop transcription</string>
     <string name="summarize">Summarize</string>
+    <string name="summary_running">Summarizing…</string>
+    <string name="summary_waiting_for_network">Waiting for a network connection…</string>
+    <string name="summary_needs_gemini_key">Add a Gemini API key in Settings to create summaries.</string>
+    <string name="stop_summary">Stop summary</string>
+    <string name="remove_from_list">Remove from list</string>
+    <string name="remove_file_description">Remove file</string>
+    <string name="remove_file_title">Remove this file?</string>
+    <string name="remove_file_body">It has not been transcribed. The app\'s copy of the audio will be deleted.</string>
+    <string name="remove_file_confirm">Remove</string>
+    <string name="remove_file_dont_ask_again">Don\'t ask again</string>
     <string name="cancel">Cancel</string>
-    <string name="resummarize">Resummarize</string>
-    <string name="resummarize_description">Resummarize</string>
     <string name="job_audio_file">Audio file</string>
     <string name="job_provider_label">Provider: %1$s</string>
     <string name="job_language_label">Language: %1$s</string>
@@ -160,7 +166,7 @@
     <string name="history_delete_all_title">Delete all history?</string>
     <string name="history_delete_all_body">This will permanently remove all transcription history.</string>
     <string name="history_delete_all_confirm">Delete all</string>
-    <string name="history_title">Transcription History</string>
+    <string name="history_title">History</string>
     <string name="history_delete_all_description">Delete all history</string>
     <string name="history_search_placeholder">Search transcriptions…</string>
     <string name="history_clear_search">Clear search</string>
@@ -168,12 +174,9 @@
     <string name="history_no_results">No results for "%1$s"</string>
     <string name="history_group_today">Today</string>
     <string name="history_group_yesterday">Yesterday</string>
-    <string name="history_item_unknown_model">Unknown</string>
     <string name="history_item_language">Language: %1$s</string>
     <string name="history_item_model">Model: %1$s</string>
     <string name="history_item_speaker_labels">Speaker labels</string>
-    <string name="history_item_show_more">Show more</string>
-    <string name="history_item_show_less">Show less</string>
     <string name="history_edit_transcript">Edit transcript</string>
     <string name="history_edit_transcript_label">Transcript</string>
     <string name="history_edit_transcript_summary_note">The summary is not updated to match your changes.</string>
@@ -181,7 +184,25 @@
     <string name="history_transcript_updated">Transcript updated.</string>
     <string name="history_item_deleted">Item deleted</string>
     <string name="history_undo">Undo</string>
-    <string name="history_item_summary_model">Summary model: %1$s</string>
+    <string name="transcription_cleared">Transcription cleared</string>
+    <string name="summary_cleared">Summary cleared</string>
+
+    <!-- Reader -->
+    <string name="reader_nothing_selected">Select a transcription to read it here.</string>
+    <string name="reader_empty">This item has no text.</string>
+    <string name="reader_more_actions">More actions</string>
+    <string name="reader_find">Find in text</string>
+    <string name="reader_find_previous">Previous match</string>
+    <string name="reader_find_next">Next match</string>
+    <string name="reader_find_close">Close find</string>
+    <string name="reader_find_no_matches">No matches</string>
+    <string name="reader_find_position">%1$d of %2$d</string>
+    <string name="reader_save_to_file">Save to file</string>
+    <string name="reader_close_editor">Close editor</string>
+    <string name="reader_discard_title">Discard your changes?</string>
+    <string name="reader_discard_confirm">Discard</string>
+    <string name="reader_discard_keep_editing">Keep editing</string>
+
     <string name="api_key_replace_saved_optional">Replace saved key (optional)</string>
     <string name="api_key_hide">Hide API key</string>
     <string name="api_key_show">Show API key</string>
@@ -215,7 +236,7 @@
     <string name="text_save_success">Saved to file.</string>
     <string name="text_save_failed">The file could not be saved. Please try again.</string>
 
-    <!-- Job and summary status labels; the stored status codes are database data. -->
+    <!-- Job status labels; the stored status codes are database data. -->
     <string name="job_status_queued">Queued</string>
     <string name="job_status_retry_scheduled">Retry scheduled</string>
     <string name="job_status_running">Running…</string>
@@ -224,10 +245,6 @@
     <string name="job_status_error">Error</string>
     <string name="job_status_cancelled">Cancelled</string>
     <string name="job_cancelled_error">Cancelled</string>
-    <string name="summary_status_summarizing">Summarizing…</string>
-    <string name="summary_status_generated">Summary generated</string>
-    <string name="summary_status_error">Error</string>
-    <string name="summary_status_cancelled">Cancelled</string>
 
     <!-- Provider labels -->
     <string name="provider_name_microsoft_speech">Microsoft Speech</string>

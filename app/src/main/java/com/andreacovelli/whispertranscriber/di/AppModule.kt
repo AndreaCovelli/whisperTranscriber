@@ -11,9 +11,9 @@ import com.andreacovelli.whispertranscriber.background.SummaryWorkScheduler
 import com.andreacovelli.whispertranscriber.data.AppDatabase
 import com.andreacovelli.whispertranscriber.data.HistoryRepository
 import com.andreacovelli.whispertranscriber.data.RoomHistoryRepository
+import com.andreacovelli.whispertranscriber.data.SummaryAttemptDao
 import com.andreacovelli.whispertranscriber.data.TranscriptionHistoryDao
 import com.andreacovelli.whispertranscriber.data.TranscriptionJobDao
-import com.andreacovelli.whispertranscriber.data.TranscriptionJobSummarizationDao
 import com.andreacovelli.whispertranscriber.history.HistoryDateSource
 import com.andreacovelli.whispertranscriber.history.SystemHistoryDateSource
 import com.andreacovelli.whispertranscriber.security.DefaultGenAiClientFactory
@@ -62,8 +62,7 @@ object AppModule {
     fun provideTranscriptionJobDao(database: AppDatabase): TranscriptionJobDao = database.transcriptionJobDao()
 
     @Provides
-    fun provideTranscriptionJobSummarizationDao(database: AppDatabase): TranscriptionJobSummarizationDao =
-        database.transcriptionJobSummarizationDao()
+    fun provideSummaryAttemptDao(database: AppDatabase): SummaryAttemptDao = database.summaryAttemptDao()
 
     @Provides
     @Singleton

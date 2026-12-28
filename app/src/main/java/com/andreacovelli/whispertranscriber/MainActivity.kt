@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -25,6 +26,7 @@ import androidx.navigation.compose.rememberNavController
 import com.andreacovelli.whispertranscriber.background.BackgroundShareNotifier
 import com.andreacovelli.whispertranscriber.ui.main.MainMsg
 import com.andreacovelli.whispertranscriber.ui.main.MainViewModel
+import com.andreacovelli.whispertranscriber.ui.reader.HistoryUndoViewModel
 import com.andreacovelli.whispertranscriber.ui.screens.HistoryScreen
 import com.andreacovelli.whispertranscriber.ui.screens.MainScreen
 import com.andreacovelli.whispertranscriber.ui.screens.SettingsScreen
@@ -83,6 +85,9 @@ class MainActivity : ComponentActivity() {
 
     private val mainViewModel: MainViewModel by viewModels()
 
+    // Activity-scoped so an undo offer made on one screen is still shown on the next.
+    private val undoViewModel: HistoryUndoViewModel by viewModels()
+
     // Activity-scoped so the notification permission result can reach it from outside the settings screen.
     private val settingsViewModel: SettingsViewModel by viewModels()
     private var pendingEnableBackgroundShareSummaryNotifications = false
@@ -95,6 +100,7 @@ class MainActivity : ComponentActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         pendingEnableBackgroundShareSummaryNotifications =
             savedInstanceState?.getBoolean(PENDING_NOTIFICATION_INTENT) ?: false
@@ -156,6 +162,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         MainScreen(
                             viewModel = mainViewModel,
+                            undoViewModel = undoViewModel,
                             onNavigateToHistory = { navController.navigate(HistoryRoute) },
                             onNavigateToSettings = {
                                 settingsViewModel.dispatch(SettingsMsg.ClearValidationResults)
@@ -185,7 +192,10 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                     ) {
-                        HistoryScreen(onNavigateBack = { navController.popBackStack() })
+                        HistoryScreen(
+                            undoViewModel = undoViewModel,
+                            onNavigateBack = { navController.popBackStack() },
+                        )
                     }
 
                     composable<SettingsRoute>(

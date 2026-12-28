@@ -4,14 +4,11 @@ import android.net.Uri
 import com.andreacovelli.whispertranscriber.QuantityText
 import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.UserMessage
-import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.recording.RecordingState
 import com.andreacovelli.whispertranscriber.services.QueuedShareResult
 import com.andreacovelli.whispertranscriber.settings.TranscriptionProvider
-import com.andreacovelli.whispertranscriber.summary.SummaryStyle
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_RETRY_SCHEDULED
-import com.andreacovelli.whispertranscriber.ui.components.SummaryStyleChoices
 import com.andreacovelli.whispertranscriber.ui.screens.BatchProgressState
 
 /** What the main screen shows about the configured providers; the settings screen owns the details. */
@@ -20,8 +17,6 @@ data class ProviderSummary(
     val transcriptionCustomModelName: String = "",
     val summarizerProvider: TranscriptionProvider = TranscriptionProvider.GEMINI_FLASH,
     val summarizerCustomModelName: String = "",
-    val canSummarize: Boolean = false,
-    val summaryStyleChoices: SummaryStyleChoices = SummaryStyleChoices(),
 )
 
 data class MainUiState(
@@ -34,6 +29,9 @@ data class MainUiState(
     val mainNavigationRequest: MainNavigationRequest? = null,
     val jobRevealRequest: JobRevealRequest? = null,
     val recording: RecordingState = RecordingState.Idle,
+    val confirmFileRemoval: Boolean = true,
+    // The file the user is asked about before it is removed.
+    val removalToConfirm: Int? = null,
 )
 
 data class MainNavigationRequest(val token: Long)
@@ -59,21 +57,20 @@ sealed interface MainMsg {
     data class JobRevealHandled(val requestToken: Long) : MainMsg
     data object ClearCompletedJobs : MainMsg
 
-    /** A null [style] uses the summary style chosen in settings. */
-    data class SummarizeJob(val jobId: Int, val style: SummaryStyle? = null) : MainMsg
-    data class ClearSummary(val jobId: Int) : MainMsg
-    data class ClearTranscript(val jobId: Int) : MainMsg
-    data class SaveJobContent(val jobId: Int, val field: HistoryContentField, val destination: Uri) : MainMsg
     data class RetryJob(val jobId: Int) : MainMsg
     data class CancelJob(val jobId: Int) : MainMsg
-    data class CancelSummary(val jobId: Int) : MainMsg
-    data class DeleteJob(val jobId: Int) : MainMsg
+
+    /** Takes a file off the list. The user is asked first if that also gives up audio not transcribed yet. */
+    data class RemoveJob(val jobId: Int) : MainMsg
+    data class ConfirmRemoval(val jobId: Int, val dontAskAgain: Boolean) : MainMsg
+    data object CancelRemoval : MainMsg
     data object StartRecording : MainMsg
     data object StopRecording : MainMsg
     data object DiscardRecording : MainMsg
 
     data class StatusChanged(val status: UserMessage) : MainMsg
     data class ProviderSummaryChanged(val summary: ProviderSummary) : MainMsg
+    data class ConfirmFileRemovalChanged(val enabled: Boolean) : MainMsg
     data class RecordingStateChanged(val state: RecordingState) : MainMsg
     data class JobPresentationChanged(
         val jobs: List<TranscriptionJobState>,
@@ -115,16 +112,31 @@ internal object MainReducer {
 
         is MainMsg.RecordingStateChanged -> state.copy(recording = msg.state)
 
+        is MainMsg.ConfirmFileRemovalChanged -> state.copy(confirmFileRemoval = msg.enabled)
+
+        is MainMsg.RemoveJob -> if (state.confirmFileRemoval && losesAudio(state.jobs, msg.jobId)) {
+            state.copy(removalToConfirm = msg.jobId)
+        } else {
+            state
+        }
+
+        is MainMsg.ConfirmRemoval, MainMsg.CancelRemoval -> state.copy(removalToConfirm = null)
+
         is MainMsg.JobPresentationChanged -> resolveJobRevealAfterPresentation(
             state.copy(
                 jobs = msg.jobs,
                 batchProgressState = msg.batchProgressState,
                 jobsLoaded = true,
+                // The question no longer applies once the file was transcribed.
+                removalToConfirm = state.removalToConfirm?.takeIf { losesAudio(msg.jobs, it) },
             ),
         ).let(::clearStaleQueuedStatus)
 
         else -> state
     }
+
+    private fun losesAudio(jobs: List<TranscriptionJobState>, jobId: Int): Boolean =
+        jobs.any { it.id == jobId && it.losesAudioWhenRemoved }
 
     // "Queued N files." describes the queue, so it stops applying once nothing is waiting or running.
     // A pending reveal means the queued jobs may not have reached the presented list yet.
