@@ -4,7 +4,6 @@ import androidx.room.RoomDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
-import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_ERROR
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
@@ -34,10 +33,10 @@ class QueueRecoveryInstrumentedTest {
             val id = fixture.db.transcriptionJobDao().insert(
                 job().copy(isRunning = true, executionOwnerId = "dead-process:worker"),
             ).toInt()
-            fixture.scheduler.active += id
+            fixture.scheduler.scheduled = true
             fixture.queue.recoverAndMaintainQueue()
             assertFalse(checkNotNull(fixture.repository.getJob(id)).isRunning)
-            assertTrue(fixture.scheduler.scheduled.isEmpty())
+            assertEquals(0, fixture.scheduler.scheduleCount.get())
             val claimed = fixture.repository.claimJobForExecution(
                 id,
                 fixture.coordinator.ownerId(),
@@ -48,26 +47,7 @@ class QueueRecoveryInstrumentedTest {
     }
 
     @Test
-    fun foregroundDeniedOnBothBackends_failsOnceAndAdvancesTheQueue() = runBlocking {
-        RepairTestFixture(context).use { fixture ->
-            val first = fixture.db.transcriptionJobDao().insert(job()).toInt()
-            val next = fixture.db.transcriptionJobDao().insert(job()).toInt()
-            fixture.scheduler.supportsUserInitiatedJobs = true
-            assertFalse(fixture.queue.onForegroundPromotionDenied(first))
-            assertEquals(JOB_STATUS_ERROR, fixture.repository.getJob(first)?.status)
-            assertEquals(0, fixture.repository.getJob(first)?.retryCount)
-            assertEquals(
-                UserMessage(R.string.transcription_foreground_denied_reopen),
-                StoredMessages.decode(fixture.repository.getJob(first)?.error),
-            )
-            assertEquals(listOf(next), fixture.scheduler.scheduled)
-            assertFalse(fixture.queue.onForegroundPromotionDenied(first))
-            assertEquals(listOf(next), fixture.scheduler.scheduled)
-        }
-    }
-
-    @Test
-    fun workerAndJobService_areSerializedAndCancelledWaitersNeverExecute() = runBlocking {
+    fun concurrentRuns_areSerializedAndCancelledWaitersNeverExecute() = runBlocking {
         RepairTestFixture(context).use { fixture ->
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
@@ -109,14 +89,13 @@ class QueueRecoveryInstrumentedTest {
             val id = fixture.db.transcriptionJobDao().insert(job()).toInt()
             fixture.coordinator.awaitRecovery()
             execution = async(dispatcher, start = CoroutineStart.LAZY) {
-                fixture.runner.runJob(id, "worker", "Speaker") { _, _, _ -> }
+                fixture.runner.runJob(id) { _, _, _ -> }
             }
             execution.start()
             withTimeout(10_000) { execution.join() }
             assertTrue(execution.isCancelled)
             assertEquals(JOB_STATUS_QUEUED, fixture.repository.getJob(id)?.status)
             assertEquals("", fixture.repository.getJob(id)?.executionOwnerId)
-            assertEquals(0, fixture.repository.countBlockingJobs())
         }
     }
 

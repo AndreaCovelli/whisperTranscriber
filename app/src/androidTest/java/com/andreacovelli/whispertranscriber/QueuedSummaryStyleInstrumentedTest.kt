@@ -6,7 +6,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.andreacovelli.whispertranscriber.data.AppDatabase
 import com.andreacovelli.whispertranscriber.data.RoomHistoryRepository
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
-import com.andreacovelli.whispertranscriber.queue.JobExecutionBackend
 import com.andreacovelli.whispertranscriber.queue.RetryResult
 import com.andreacovelli.whispertranscriber.queue.postTranscriptionWorkSpec
 import com.andreacovelli.whispertranscriber.settings.SummarizationSettings
@@ -82,7 +81,6 @@ class QueuedSummaryStyleInstrumentedTest {
                 jobId,
                 TranscriptionProvider.GEMINI_FLASH.name,
                 null,
-                JobExecutionBackend.WORK_MANAGER.name,
                 summarizeAfterTranscription = true,
                 notifyResult = false,
                 queuedSummarizerProviderName = TranscriptionProvider.GEMINI_FLASH.name,

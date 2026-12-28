@@ -10,15 +10,13 @@ import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.data.HistoryJobCleanup
 import com.andreacovelli.whispertranscriber.data.HistoryRepository
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
-import com.andreacovelli.whispertranscriber.queue.JobExecutionBackend
 import com.andreacovelli.whispertranscriber.queue.JobOperationRegistry
 import com.andreacovelli.whispertranscriber.queue.PersistedPostTranscriptionConfig
 import com.andreacovelli.whispertranscriber.queue.QueueExecutionCoordinator
 import com.andreacovelli.whispertranscriber.queue.QueuedAudioStore
 import com.andreacovelli.whispertranscriber.queue.RetryResult
 import com.andreacovelli.whispertranscriber.queue.SharedAudioIntake
-import com.andreacovelli.whispertranscriber.queue.executionBackendOrDefault
-import com.andreacovelli.whispertranscriber.queue.resolveShareExecutionBackend
+import com.andreacovelli.whispertranscriber.queue.TranscriptionQueueRunner
 import com.andreacovelli.whispertranscriber.queue.toPersistedConfig
 import com.andreacovelli.whispertranscriber.settings.ApiKeyManager
 import com.andreacovelli.whispertranscriber.settings.ApiKeyState
@@ -37,8 +35,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class QueuedShareResult(val jobsCreated: Int, val statusMessage: UserMessage, val firstCreatedJobId: Int? = null)
@@ -48,18 +44,23 @@ class TranscriptionQueueService @Inject constructor(
     private val settings: ApiKeyManager,
     private val repository: TranscriptionRepository,
     private val queuedAudioStore: QueuedAudioStore,
-    private val scheduler: com.andreacovelli.whispertranscriber.queue.QueueScheduler,
+    private val queueRunner: TranscriptionQueueRunner,
     private val historyRepository: HistoryRepository,
     private val backgroundShareNotifier: BackgroundShareNotifier,
     private val executionCoordinator: QueueExecutionCoordinator,
     private val operations: JobOperationRegistry,
 ) {
-    private val schedulingMutex = Mutex()
-
-    companion object {
-        internal const val QUEUED_JOB_ID_INPUT = "jobId"
-        internal const val QUEUED_JOB_DISPLAY_NAME_INPUT = "displayName"
-        internal const val SPEAKER_LABEL_PREFIX_INPUT = "speakerLabelPrefix"
+    /** Queues audio picked or recorded in the app with the saved provider and automatic summary settings. */
+    suspend fun enqueueWithCurrentSettings(uris: List<Uri>): QueuedShareResult {
+        val queueSettings = settings.getTranscriptionQueueSettings()
+        return enqueueSharedAudio(
+            uris = uris,
+            provider = queueSettings.provider,
+            customModelName = queueSettings.customModelName,
+            speakerDiarizationEnabled = queueSettings.speakerDiarizationEnabled,
+            hints = queueSettings.hints(),
+            postTranscriptionWorkSpec = resolveAutomaticSummarizationWorkSpec(),
+        )
     }
 
     suspend fun enqueueSharedAudio(
@@ -68,7 +69,6 @@ class TranscriptionQueueService @Inject constructor(
         customModelName: String,
         speakerDiarizationEnabled: Boolean,
         hints: TranscriptionHints = TranscriptionHints(),
-        preferImmediateBackgroundStart: Boolean = false,
         postTranscriptionWorkSpec: PostTranscriptionWorkSpec? = null,
         onJobsCommitted: () -> Unit = {},
     ): QueuedShareResult {
@@ -80,7 +80,6 @@ class TranscriptionQueueService @Inject constructor(
                 customModelName,
                 speakerDiarizationEnabled,
                 hints,
-                preferImmediateBackgroundStart,
                 postTranscriptionWorkSpec,
                 onJobsCommitted,
             )
@@ -93,7 +92,6 @@ class TranscriptionQueueService @Inject constructor(
         customModelName: String,
         speakerDiarizationEnabled: Boolean,
         hints: TranscriptionHints,
-        preferImmediateBackgroundStart: Boolean = false,
         postTranscriptionWorkSpec: PostTranscriptionWorkSpec? = null,
         onJobsCommitted: () -> Unit = {},
     ): QueuedShareResult {
@@ -107,7 +105,6 @@ class TranscriptionQueueService @Inject constructor(
 
         val batchId = UUID.randomUUID().toString()
         val requestedModel = resolveRequestedModel(provider, customModelName)
-        val executionBackend = resolveShareExecutionBackend(preferImmediateBackgroundStart)
         val persistedPostTranscriptionConfig = postTranscriptionWorkSpec?.toPersistedConfig()
             ?: PersistedPostTranscriptionConfig(
                 summarizeAfterTranscription = false,
@@ -124,7 +121,6 @@ class TranscriptionQueueService @Inject constructor(
                 stagedFilePath = prepared.stagedFile.absolutePath,
                 providerName = provider.name,
                 requestedModel = requestedModel,
-                executionBackend = executionBackend.name,
                 summarizeAfterTranscription = persistedPostTranscriptionConfig.summarizeAfterTranscription,
                 notifyResult = persistedPostTranscriptionConfig.notifyResult,
                 queuedSummarizerProviderName = persistedPostTranscriptionConfig.queuedSummarizerProviderName,
@@ -160,7 +156,7 @@ class TranscriptionQueueService @Inject constructor(
                     // Notification failures must not prevent scheduling committed jobs.
                 }
             }
-            scheduleNextQueuedJobIfIdle()
+            ensureQueueRuns()
             QueuedShareResult(
                 jobsCreated = preparedAudio.size,
                 statusMessage = UserMessage.verbatim(QuantityText(R.plurals.main_queued_files, preparedAudio.size)),
@@ -170,47 +166,38 @@ class TranscriptionQueueService @Inject constructor(
     }
 
     suspend fun cancelJob(jobId: Int) {
-        val job = repository.getJob(jobId)
         repository.cancelJob(jobId, UserMessage(R.string.job_cancelled_error))
         operations.cancel(jobId)
-        cancelScheduledExecution(job)
         backgroundShareNotifier.cancelResult(jobId)
-        backgroundShareNotifier.cancelRetryScheduled(jobId)
         backgroundShareNotifier.cancelBackgroundProcessing(jobId)
-        scheduleNextQueuedJobIfIdle()
+        ensureQueueRuns()
     }
 
     suspend fun clearCompletedJobs() {
         repository.clearCompletedJobs().forEach { completedJob ->
             backgroundShareNotifier.cancelResult(completedJob.jobId)
-            backgroundShareNotifier.cancelRetryScheduled(completedJob.jobId)
             backgroundShareNotifier.cancelBackgroundProcessing(completedJob.jobId)
             completedJob.stagedFilePath?.let(queuedAudioStore::deleteStagedFile)
         }
     }
 
     suspend fun deleteJob(jobId: Int) {
-        val job = repository.getJob(jobId)
         repository.invalidateOwners(jobId)
         operations.cancel(jobId)
-        cancelScheduledExecution(job)
         backgroundShareNotifier.cancelResult(jobId)
-        backgroundShareNotifier.cancelRetryScheduled(jobId)
         backgroundShareNotifier.cancelBackgroundProcessing(jobId)
         queuedAudioStore.deleteStagedFile(repository.deleteJob(jobId))
-        scheduleNextQueuedJobIfIdle()
+        ensureQueueRuns()
     }
 
     suspend fun cancelRemovedHistoryJobs(jobs: List<HistoryJobCleanup>) {
         jobs.forEach { job ->
             operations.cancel(job.jobId)
-            cancelScheduledExecution(job.jobId)
             backgroundShareNotifier.cancelResult(job.jobId)
-            backgroundShareNotifier.cancelRetryScheduled(job.jobId)
             backgroundShareNotifier.cancelBackgroundProcessing(job.jobId)
             queuedAudioStore.deleteStagedFile(job.stagedFilePath)
         }
-        scheduleNextQueuedJobIfIdle()
+        ensureQueueRuns()
     }
 
     suspend fun clearJobTranscription(jobId: Int) = clearJobContent(jobId, HistoryContentField.TRANSCRIPT)
@@ -237,32 +224,23 @@ class TranscriptionQueueService @Inject constructor(
         val snapshot = settings.getTranscriptionQueueSettings()
         val persistedConfig = resolveAutomaticSummarizationWorkSpec()?.toPersistedConfig()
             ?: PersistedPostTranscriptionConfig(false, false, "", "")
-        val result = schedulingMutex.withLock {
-            val retry = repository.retryJob(
-                jobId = jobId,
-                providerName = snapshot.provider.name,
-                requestedModel = resolveRequestedModel(snapshot.provider, snapshot.customModelName),
-                executionBackend = JobExecutionBackend.WORK_MANAGER.name,
-                summarizeAfterTranscription = persistedConfig.summarizeAfterTranscription,
-                notifyResult = persistedConfig.notifyResult,
-                queuedSummarizerProviderName = persistedConfig.queuedSummarizerProviderName,
-                queuedSummarizerCustomModelName = persistedConfig.queuedSummarizerCustomModelName,
-                speakerDiarizationEnabled = snapshot.speakerDiarizationEnabled,
-                hints = snapshot.hints(),
-                queuedSummaryStyle = persistedConfig.queuedSummaryStyle,
-                queuedSummaryCustomPrompt = persistedConfig.queuedSummaryCustomPrompt,
-            )
-            if (retry == RetryResult.ACCEPTED) {
-                operations.cancel(jobId)
-                scheduler.cancel(jobId)
-            }
-            retry
-        }
+        val result = repository.retryJob(
+            jobId = jobId,
+            providerName = snapshot.provider.name,
+            requestedModel = resolveRequestedModel(snapshot.provider, snapshot.customModelName),
+            summarizeAfterTranscription = persistedConfig.summarizeAfterTranscription,
+            notifyResult = persistedConfig.notifyResult,
+            queuedSummarizerProviderName = persistedConfig.queuedSummarizerProviderName,
+            queuedSummarizerCustomModelName = persistedConfig.queuedSummarizerCustomModelName,
+            speakerDiarizationEnabled = snapshot.speakerDiarizationEnabled,
+            hints = snapshot.hints(),
+            queuedSummaryStyle = persistedConfig.queuedSummaryStyle,
+            queuedSummaryCustomPrompt = persistedConfig.queuedSummaryCustomPrompt,
+        )
         if (result == RetryResult.ACCEPTED) {
             backgroundShareNotifier.cancelResult(jobId)
-            backgroundShareNotifier.cancelRetryScheduled(jobId)
             backgroundShareNotifier.cancelBackgroundProcessing(jobId)
-            scheduleNextQueuedJobIfIdle()
+            ensureQueueRuns()
         }
         return result
     }
@@ -279,7 +257,7 @@ class TranscriptionQueueService @Inject constructor(
         }
 
     suspend fun resumePendingQueue() {
-        scheduleNextQueuedJobIfIdle()
+        ensureQueueRuns()
     }
 
     suspend fun recoverAndMaintainQueue() {
@@ -298,7 +276,7 @@ class TranscriptionQueueService @Inject constructor(
                 "${cleanup.tempFilesDeleted} temporary and " +
                 "${cleanup.orphanFilesDeleted} orphaned staged files.",
         )
-        scheduleNextQueuedJobIfIdle()
+        ensureQueueRuns()
     }
 
     /** Keeps unfinished jobs on the current auto-summary settings for as long as the process lives. */
@@ -322,46 +300,9 @@ class TranscriptionQueueService @Inject constructor(
         if (!job.isRunning || !job.isSummarizing) return false
         repository.cancelJob(jobId, UserMessage(R.string.job_cancelled_error))
         operations.cancel(jobId)
-        cancelScheduledExecution(job)
         backgroundShareNotifier.cancelBackgroundProcessing(jobId)
-        backgroundShareNotifier.cancelRetryScheduled(jobId)
-        scheduleNextQueuedJobIfIdle()
+        ensureQueueRuns()
         return true
-    }
-
-    suspend fun onForegroundPromotionDenied(jobId: Int): Boolean {
-        executionCoordinator.awaitRecovery()
-        val job = repository.getJob(jobId) ?: return false
-        if (scheduler.supportsUserInitiatedJobs) {
-            repository.updateExecutionBackend(jobId, JobExecutionBackend.USER_INITIATED_JOB.name)
-            val userInitiatedJob = job.copy(executionBackend = JobExecutionBackend.USER_INITIATED_JOB.name)
-            if (scheduler.enqueueUserInitiatedJob(userInitiatedJob)) {
-                backgroundShareNotifier.showBackgroundProcessing(
-                    jobId,
-                    job.displayName,
-                    UserMessage(R.string.transcription_foreground_denied_switching_backend),
-                )
-                return true
-            }
-        }
-
-        failBackgroundStart(jobId)
-        return false
-    }
-
-    suspend fun failBackgroundStart(jobId: Int) {
-        executionCoordinator.awaitRecovery()
-        val job = repository.getJob(jobId) ?: return
-        if (!repository.failUnstartedJob(jobId, UserMessage(R.string.transcription_foreground_denied_reopen))) {
-            return
-        }
-        backgroundShareNotifier.cancelBackgroundProcessing(jobId)
-        backgroundShareNotifier.showFailure(
-            jobId = jobId,
-            displayName = job.displayName,
-            message = UserMessage(R.string.transcription_foreground_denied_reopen),
-        )
-        scheduleNextQueuedJobIfIdle()
     }
 
     /** Returns the auto-summary spec for newly queued jobs, or null when it is off or no Gemini key exists. */
@@ -383,46 +324,14 @@ class TranscriptionQueueService @Inject constructor(
         )
     }
 
-    suspend fun scheduleNextQueuedJobIfIdle(): Boolean {
-        executionCoordinator.awaitRecovery()
-        return schedulingMutex.withLock {
-            if (repository.countBlockingJobs() > 0) return@withLock false
-            val queuedJob = repository.getOldestQueuedJob() ?: return@withLock false
-            if (scheduler.hasActiveEntry(queuedJob)) return@withLock true
-            scheduleExecutionForJob(queuedJob)
-        }
+    /** Starts the queue job when files wait; if Android refuses, a notification asks the user to open the app. */
+    private suspend fun ensureQueueRuns() {
+        if (queueRunner.ensureScheduled()) return
+        val waitingJob = repository.getOldestWaitingJob() ?: return
+        backgroundShareNotifier.showBackgroundProcessing(
+            waitingJob.id,
+            waitingJob.displayName,
+            UserMessage(R.string.transcription_foreground_denied_reopen),
+        )
     }
-
-    suspend fun onExecutionFinished(jobId: Int) {
-        backgroundShareNotifier.cancelRetryScheduled(jobId)
-        backgroundShareNotifier.cancelBackgroundProcessing(jobId)
-        scheduleNextQueuedJobIfIdle()
-    }
-
-    private suspend fun scheduleExecutionForJob(job: TranscriptionJob): Boolean {
-        val backend = job.executionBackendOrDefault()
-        if (backend == JobExecutionBackend.USER_INITIATED_JOB && !scheduler.supportsUserInitiatedJobs) {
-            repository.updateExecutionBackend(job.id, JobExecutionBackend.WORK_MANAGER.name)
-            return scheduler.enqueueWorker(job.copy(executionBackend = JobExecutionBackend.WORK_MANAGER.name))
-        }
-
-        return when (backend) {
-            JobExecutionBackend.WORK_MANAGER -> scheduler.enqueueWorker(job)
-
-            JobExecutionBackend.USER_INITIATED_JOB -> {
-                if (scheduler.enqueueUserInitiatedJob(job)) {
-                    true
-                } else {
-                    repository.updateExecutionBackend(job.id, JobExecutionBackend.WORK_MANAGER.name)
-                    scheduler.enqueueWorker(job.copy(executionBackend = JobExecutionBackend.WORK_MANAGER.name))
-                }
-            }
-        }
-    }
-
-    private suspend fun cancelScheduledExecution(job: TranscriptionJob?) {
-        if (job != null) scheduler.cancel(job.id)
-    }
-
-    private suspend fun cancelScheduledExecution(jobId: Int) = scheduler.cancel(jobId)
 }

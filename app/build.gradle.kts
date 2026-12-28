@@ -46,7 +46,7 @@ android {
 
     defaultConfig {
         applicationId = "com.andreacovelli.whispertranscriber"
-        minSdk = 26
+        minSdk = 34
         targetSdk = 36
         versionCode = propVersionCode ?: 1
         versionName = propVersionName ?: "1.0.0"

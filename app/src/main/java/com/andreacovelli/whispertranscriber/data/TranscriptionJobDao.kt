@@ -95,18 +95,15 @@ interface TranscriptionJobDao {
     )
     suspend fun updateStatus(id: Int, ownerId: String, statusMessage: String): Int
 
-    @Query("UPDATE active_jobs SET executionBackend = :executionBackend WHERE id = :id")
-    suspend fun updateExecutionBackend(id: Int, executionBackend: String)
-
     @Query(
         """
         UPDATE active_jobs SET status = '$JOB_STATUS_ERROR', error = :message,
-            finishedAt = :finishedAt, executionOwnerId = ''
-        WHERE id = :id AND isRunning = 0
-          AND status IN ('$JOB_STATUS_QUEUED', '$JOB_STATUS_RETRY_SCHEDULED')
+            finishedAt = :finishedAt, executionOwnerId = '', isRunning = 0, retryCount = 0
+        WHERE id = :id
+          AND (isRunning = 1 OR status IN ('$JOB_STATUS_QUEUED', '$JOB_STATUS_RETRY_SCHEDULED'))
         """,
     )
-    suspend fun failUnstartedJob(id: Int, message: String, finishedAt: Long): Int
+    suspend fun failUnfinishedJob(id: Int, message: String, finishedAt: Long): Int
 
     @Query(
         """
@@ -239,7 +236,6 @@ interface TranscriptionJobDao {
             j.stagedFilePath,
             j.providerName,
             j.requestedModel,
-            j.executionBackend,
             j.summarizeAfterTranscription,
             j.notifyResult,
             j.queuedSummarizerProviderName,
@@ -290,6 +286,9 @@ interface TranscriptionJobDao {
     @Query("SELECT * FROM active_jobs WHERE id = :id")
     suspend fun getJobById(id: Int): TranscriptionJob?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM active_jobs WHERE uri = :uri)")
+    suspend fun existsWithUri(uri: String): Boolean
+
     @Query("SELECT historyId FROM active_jobs WHERE id = :jobId")
     suspend fun getHistoryIdByJobId(jobId: Int): Int?
 
@@ -336,22 +335,12 @@ interface TranscriptionJobDao {
         """
         SELECT *
         FROM active_jobs
-        WHERE status = '$JOB_STATUS_QUEUED'
+        WHERE status IN ('$JOB_STATUS_QUEUED', '$JOB_STATUS_RETRY_SCHEDULED')
         ORDER BY timestamp ASC, id ASC
         LIMIT 1
         """,
     )
-    suspend fun getOldestQueuedJob(): TranscriptionJob?
-
-    @Query(
-        """
-        SELECT COUNT(*)
-        FROM active_jobs
-        WHERE isRunning = 1
-           OR status = '$JOB_STATUS_RETRY_SCHEDULED'
-        """,
-    )
-    suspend fun countBlockingJobs(): Int
+    suspend fun getOldestWaitingJob(): TranscriptionJob?
 
     @Query(
         """
@@ -408,7 +397,6 @@ interface TranscriptionJobDao {
             historyId = NULL,
             providerName = :providerName,
             requestedModel = :requestedModel,
-            executionBackend = :executionBackend,
             summarizeAfterTranscription = :summarizeAfterTranscription,
             notifyResult = :notifyResult,
             queuedSummarizerProviderName = :queuedSummarizerProviderName,
@@ -425,7 +413,6 @@ interface TranscriptionJobDao {
         jobId: Int,
         providerName: String,
         requestedModel: String?,
-        executionBackend: String,
         summarizeAfterTranscription: Boolean,
         notifyResult: Boolean,
         queuedSummarizerProviderName: String,
@@ -658,4 +645,13 @@ interface TranscriptionJobDao {
         """,
     )
     suspend fun updateQueuedSummaryStyle(jobId: Int, queuedSummaryStyle: String, queuedSummaryCustomPrompt: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTranscribedPart(part: TranscribedPart)
+
+    @Query("SELECT * FROM transcribed_parts WHERE jobId = :jobId ORDER BY startSample")
+    suspend fun getTranscribedParts(jobId: Int): List<TranscribedPart>
+
+    @Query("DELETE FROM transcribed_parts WHERE jobId = :jobId")
+    suspend fun deleteTranscribedParts(jobId: Int)
 }

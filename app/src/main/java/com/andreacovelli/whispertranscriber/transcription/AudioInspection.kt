@@ -4,9 +4,11 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.UserMessage
+import com.andreacovelli.whispertranscriber.media.EncodedAudioSources
 import com.andreacovelli.whispertranscriber.media.firstAudioTrack
 import com.andreacovelli.whispertranscriber.requireUserFacing
 import java.io.File
+import java.io.IOException
 
 data class AudioInspection(val sizeBytes: Long, val durationUs: Long)
 
@@ -53,15 +55,31 @@ internal fun validateMicrosoftSpeechAudio(inspection: AudioInspection) {
 internal fun isMicrosoftSpeechUploadSizeSupported(sizeBytes: Long): Boolean =
     sizeBytes in 1 until MICROSOFT_SPEECH_MAX_UPLOAD_BYTES
 
+/**
+ * Reads the duration in-process when the platform extractor fails or reports none, as it does for an Ogg
+ * recording cut off mid-page: an unknown duration would send a long recording as one request.
+ */
 internal fun inspectAudioFile(file: File): AudioInspection {
+    var platformFailure: IOException? = null
+    val platformDurationUs = try {
+        readPlatformDurationUs(file)
+    } catch (error: IOException) {
+        platformFailure = error
+        -1L
+    }
+    val durationUs = if (platformDurationUs > 0) platformDurationUs else EncodedAudioSources.readDurationUs(file)
+    if (durationUs <= 0) platformFailure?.let { throw it }
+    return AudioInspection(sizeBytes = file.length(), durationUs = durationUs)
+}
+
+private fun readPlatformDurationUs(file: File): Long {
     val extractor = MediaExtractor()
     return try {
         extractor.setDataSource(file.absolutePath)
-        val durationUs = extractor.firstAudioTrack()?.value
+        extractor.firstAudioTrack()?.value
             ?.takeIf { format -> format.containsKey(MediaFormat.KEY_DURATION) }
             ?.getLong(MediaFormat.KEY_DURATION)
             ?: -1L
-        AudioInspection(sizeBytes = file.length(), durationUs = durationUs)
     } finally {
         extractor.release()
     }
@@ -70,7 +88,7 @@ internal fun inspectAudioFile(file: File): AudioInspection {
 /** Returns the audio duration, or -1 when the file cannot be inspected or does not report one. */
 internal fun inspectDurationUsOrUnknown(file: File): Long = try {
     inspectAudioFile(file).durationUs
-} catch (_: java.io.IOException) {
+} catch (_: IOException) {
     -1L
 } catch (_: IllegalArgumentException) {
     -1L
@@ -79,7 +97,7 @@ internal fun inspectDurationUsOrUnknown(file: File): Long = try {
 internal fun validateMeasurableGeminiAudio(file: File) {
     val inspection = try {
         inspectAudioFile(file)
-    } catch (_: java.io.IOException) {
+    } catch (_: IOException) {
         return
     } catch (_: IllegalArgumentException) {
         return

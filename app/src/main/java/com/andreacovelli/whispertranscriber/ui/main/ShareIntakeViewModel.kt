@@ -76,7 +76,6 @@ class ShareIntakeViewModel @Inject constructor(
                 customModelName = queueSettings.customModelName,
                 speakerDiarizationEnabled = queueSettings.speakerDiarizationEnabled,
                 hints = queueSettings.hints(),
-                preferImmediateBackgroundStart = true,
                 postTranscriptionWorkSpec = PostTranscriptionWorkSpec(
                     summarizeAfterTranscription = automaticSummarizationEnabled,
                     notifyResult = true,

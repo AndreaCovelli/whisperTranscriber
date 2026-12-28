@@ -2,7 +2,6 @@ package com.andreacovelli.whispertranscriber
 
 import com.andreacovelli.whispertranscriber.background.PostTranscriptionWorkSpec
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
-import com.andreacovelli.whispertranscriber.queue.JobExecutionBackend
 import com.andreacovelli.whispertranscriber.queue.postTranscriptionWorkSpec
 import com.andreacovelli.whispertranscriber.services.resolveMicrosoftSpeechKeyValidationResult
 import com.andreacovelli.whispertranscriber.services.resolveMicrosoftSpeechKeyValidationResults
@@ -54,7 +53,6 @@ class TranscriptionPresentationTest {
         val restored = TranscriptionJob(
             uri = "content://test/audio.wav",
             displayName = "audio.wav",
-            executionBackend = JobExecutionBackend.USER_INITIATED_JOB.name,
             summarizeAfterTranscription = spec.summarizeAfterTranscription,
             notifyResult = spec.notifyResult,
             queuedSummarizerProviderName = spec.summarizationSettings.provider.name,

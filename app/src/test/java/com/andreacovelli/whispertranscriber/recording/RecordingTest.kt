@@ -1,16 +1,15 @@
 package com.andreacovelli.whispertranscriber.recording
 
-import android.Manifest
-import android.os.Build
 import com.andreacovelli.whispertranscriber.queue.MAX_SHARED_FILE_BYTES
 import com.andreacovelli.whispertranscriber.queue.requireAcceptedSharedAudio
+import com.andreacovelli.whispertranscriber.transcription.GEMINI_MAX_AUDIO_DURATION_US
 import com.andreacovelli.whispertranscriber.ui.components.formatRecordingElapsed
 import com.andreacovelli.whispertranscriber.ui.main.MainMsg
 import com.andreacovelli.whispertranscriber.ui.main.MainReducer
 import com.andreacovelli.whispertranscriber.ui.main.MainUiState
 import java.time.ZoneOffset
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,8 +19,14 @@ class RecordingTest {
         // 2026-10-22T14:30:05Z
         val name = recordingFileName("Recording", 1_792_679_405_000L, ZoneOffset.UTC)
 
-        assertEquals("Recording 2026-10-22 14-30-05.m4a", name)
+        assertEquals("Recording 2026-10-22 14-30-05.ogg", name)
         assertTrue(name.none { it in "/\\:*?\"<>|" })
+    }
+
+    @Test
+    fun recorderFileName_keepsTheStartTimeForRecovery() {
+        assertEquals(1_792_679_405_000L, recordingStartMillis(recorderFileName(1_792_679_405_000L)))
+        assertNull(recordingStartMillis("unknown.ogg"))
     }
 
     @Test
@@ -33,23 +38,13 @@ class RecordingTest {
 
     @Test
     fun maxRecordingSize_staysWithinTheSharedFileLimitAndGeminiDuration() {
-        val maxSeconds = MAX_RECORDING_BYTES * 8 / RECORDING_BIT_RATE
-        val geminiLimitSeconds = 9.5 * 60 * 60
+        // One Ogg page per 20 ms packet, each with a 27-byte header and up to two segment sizes.
+        val largestPageHeaders = MAX_RECORDING_SECONDS * 50L * 29L
+        val expectedPacketBytes = MAX_RECORDING_SECONDS.toLong() * RECORDING_BIT_RATE / 8
 
-        assertTrue(MAX_RECORDING_BYTES < MAX_SHARED_FILE_BYTES)
-        assertTrue(maxSeconds < geminiLimitSeconds)
-    }
-
-    @Test
-    fun requiredPermissions_addStorageOnlyBeforeScopedStorage() {
-        assertArrayEquals(
-            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.WRITE_EXTERNAL_STORAGE),
-            requiredRecordingPermissions(Build.VERSION_CODES.P),
-        )
-        assertArrayEquals(
-            arrayOf(Manifest.permission.RECORD_AUDIO),
-            requiredRecordingPermissions(Build.VERSION_CODES.Q),
-        )
+        assertTrue(MAX_RECORDING_PACKET_BYTES + largestPageHeaders < MAX_SHARED_FILE_BYTES)
+        assertTrue("The size cap must not end a recording early", expectedPacketBytes < MAX_RECORDING_PACKET_BYTES)
+        assertTrue(MAX_RECORDING_SECONDS * 1_000_000L < GEMINI_MAX_AUDIO_DURATION_US)
     }
 
     @Test

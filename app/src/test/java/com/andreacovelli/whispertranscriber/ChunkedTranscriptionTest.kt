@@ -1,9 +1,12 @@
 package com.andreacovelli.whispertranscriber
 
+import com.andreacovelli.whispertranscriber.media.AudioChunk
 import com.andreacovelli.whispertranscriber.transcription.AudioChunkingPolicy
 import com.andreacovelli.whispertranscriber.transcription.MICROSOFT_SPEECH_MAX_DURATION_US
 import com.andreacovelli.whispertranscriber.transcription.TranscriptionData
 import com.andreacovelli.whispertranscriber.transcription.combinePartTranscriptions
+import com.andreacovelli.whispertranscriber.transcription.transcribeMissingParts
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,6 +31,21 @@ class ChunkedTranscriptionTest {
         assertFalse(policy.requiresChunking(59 * minuteUs))
         assertTrue(policy.requiresChunking(60 * minuteUs))
         assertFalse(policy.requiresChunking(-1))
+    }
+
+    @Test
+    fun transcribeMissingParts_reusesOnlyPartsWithTheSameBoundaries() = runBlocking {
+        val chunks = listOf(AudioChunk(0, 10), AudioChunk(10, 20), AudioChunk(20, 30))
+        val saved = mapOf(
+            AudioChunk(0, 10) to TranscriptionData("saved", "en", "model"),
+            AudioChunk(10, 21) to TranscriptionData("other cut", "en", "model"),
+        )
+
+        val parts = transcribeMissingParts(chunks, saved) { index, chunk ->
+            TranscriptionData("new $index ${chunk.startSample}", "en", "model")
+        }
+
+        assertEquals(listOf("saved", "new 1 10", "new 2 20"), parts.map { it.text })
     }
 
     @Test

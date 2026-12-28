@@ -1,6 +1,7 @@
 package com.andreacovelli.whispertranscriber.data
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -47,7 +48,6 @@ data class TranscriptionJob(
     val stagedFilePath: String? = null,
     val providerName: String = "MICROSOFT_MAI_TRANSCRIBE",
     val requestedModel: String? = null,
-    val executionBackend: String = "WORK_MANAGER",
     val summarizeAfterTranscription: Boolean = false,
     val notifyResult: Boolean = false,
     val queuedSummarizerProviderName: String = "",
@@ -82,4 +82,28 @@ data class TranscriptionJob(
     val historyId: Int? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val finishedAt: Long = 0,
+)
+
+/** One transcribed part of a long recording, kept until the whole transcript is saved so a retry can reuse it. */
+@Entity(
+    tableName = "transcribed_parts",
+    primaryKeys = ["jobId", "startSample", "endSample"],
+    foreignKeys = [
+        ForeignKey(
+            entity = TranscriptionJob::class,
+            parentColumns = ["id"],
+            childColumns = ["jobId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class TranscribedPart(
+    val jobId: Int,
+    // Position in the converted 16 kHz recording.
+    val startSample: Long,
+    val endSample: Long,
+    val text: String,
+    val language: String,
+    val model: String,
+    val speakerLabels: Boolean,
 )

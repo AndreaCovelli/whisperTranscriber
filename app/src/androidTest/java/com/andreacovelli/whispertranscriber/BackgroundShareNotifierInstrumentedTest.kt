@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -68,7 +67,6 @@ class BackgroundShareNotifierInstrumentedTest {
     }
 
     private fun grantNotificationPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val descriptor = instrumentation.uiAutomation.executeShellCommand(
             "pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}",

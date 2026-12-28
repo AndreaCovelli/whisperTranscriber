@@ -146,7 +146,7 @@ class HistoryFtsSyncInstrumentedTest {
     }
 
     @Test
-    fun migrationToVersion13_addsExecutionBackendAndQueuedFollowUpColumns() {
+    fun migrationToVersion13_addsQueuedFollowUpColumns() {
         val databaseName = "history-queued-execution-migration-test.db"
         migrationHelper.createDatabase(databaseName, 12).close()
 
@@ -156,10 +156,10 @@ class HistoryFtsSyncInstrumentedTest {
 
         try {
             migratedDb.openHelper.readableDatabase.query(
-                "SELECT executionBackend, summarizeAfterTranscription, notifyResult, " +
+                "SELECT summarizeAfterTranscription, notifyResult, " +
                     "queuedSummarizerProviderName, queuedSummarizerCustomModelName FROM active_jobs",
             ).use { cursor ->
-                assertEquals(5, cursor.columnCount)
+                assertEquals(4, cursor.columnCount)
             }
         } finally {
             migratedDb.close()

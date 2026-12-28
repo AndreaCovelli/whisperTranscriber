@@ -3,7 +3,6 @@ package com.andreacovelli.whispertranscriber
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -124,7 +123,6 @@ class MainActivityRevealIntentInstrumentedTest {
         @JvmStatic
         @BeforeClass
         fun grantNotificationPermission() {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val packageName = instrumentation.targetContext.packageName
             val descriptor = instrumentation.uiAutomation.executeShellCommand(

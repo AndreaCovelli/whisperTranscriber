@@ -15,6 +15,7 @@ import com.andreacovelli.whispertranscriber.background.PostTranscriptionWorkSpec
 import com.andreacovelli.whispertranscriber.background.StoredResultPublisher
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.di.IoDispatcher
+import com.andreacovelli.whispertranscriber.media.AudioChunk
 import com.andreacovelli.whispertranscriber.queue.QueueExecutionCoordinator
 import com.andreacovelli.whispertranscriber.queue.QueuedAudioStore
 import com.andreacovelli.whispertranscriber.queue.postTranscriptionWorkSpec
@@ -29,13 +30,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
-internal sealed interface JobRunOutcome {
-    data object Success : JobRunOutcome
-    data object Skipped : JobRunOutcome
-    data object Retry : JobRunOutcome
-    data object Failure : JobRunOutcome
-    data object Superseded : JobRunOutcome
-}
+/** Transcribes one input and passes the result to the last argument as soon as the provider returns it. */
+private typealias TranscribeInput =
+    suspend (PreparedAudioInput, ChunkPosition?, suspend (TranscriptionData) -> Unit) -> TranscriptionData
 
 private class SupersededExecutionException : Exception()
 
@@ -67,13 +64,11 @@ class TranscriptionExecutionRunner @Inject constructor(
 
     internal suspend fun runJob(
         jobId: Int,
-        executionOwnerId: String,
-        speakerLabelPrefix: String,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
-    ): JobRunOutcome = executionCoordinator.runSerialized(jobId) {
-        val ownerId = executionCoordinator.ownerId(executionOwnerId)
+    ) = executionCoordinator.runSerialized(jobId) {
+        val ownerId = executionCoordinator.ownerId()
         try {
-            runAttempt(jobId, ownerId, speakerLabelPrefix, onProgressNotification)
+            runAttempt(jobId, ownerId, onProgressNotification)
         } catch (e: CancellationException) {
             // Claim acquisition may commit before Room resumes this coroutine.
             withContext(NonCancellable + ioDispatcher) {
@@ -88,37 +83,22 @@ class TranscriptionExecutionRunner @Inject constructor(
     private suspend fun runAttempt(
         jobId: Int,
         executionOwnerId: String,
-        speakerLabelPrefix: String,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
-    ): JobRunOutcome {
-        backgroundShareNotifier.cancelRetryScheduled(jobId)
+    ) {
         backgroundShareNotifier.cancelBackgroundProcessing(jobId)
-        val job =
-            repository.claimJobForExecution(
-                jobId,
-                executionOwnerId,
-                UserMessage(R.string.transcription_status_starting),
-            )
-                ?: return when (val current = repository.getJob(jobId)) {
-                    null -> JobRunOutcome.Failure
-
-                    else -> when {
-                        current.executionOwnerId.isNotEmpty() && current.executionOwnerId != executionOwnerId ->
-                            JobRunOutcome.Superseded
-
-                        current.status == JOB_STATUS_CANCELLED -> JobRunOutcome.Success
-
-                        else -> JobRunOutcome.Skipped
-                    }
-                }
+        // Unclaimable jobs were cancelled, deleted, or claimed by another attempt since they were picked.
+        val job = repository.claimJobForExecution(
+            jobId,
+            executionOwnerId,
+            UserMessage(R.string.transcription_status_starting),
+        ) ?: return
         val displayName = job.displayName
         val postTranscriptionWorkSpec = job.postTranscriptionWorkSpec()
 
-        return try {
+        try {
             executeClaimedJob(
                 job = job,
                 executionOwnerId = executionOwnerId,
-                speakerLabelPrefix = speakerLabelPrefix,
                 postTranscriptionWorkSpec = postTranscriptionWorkSpec,
                 onProgressNotification = onProgressNotification,
             )
@@ -128,24 +108,9 @@ class TranscriptionExecutionRunner @Inject constructor(
             }
             throw e
         } catch (_: SupersededExecutionException) {
-            JobRunOutcome.Superseded
+            Log.i(TAG, "Transcription attempt was superseded")
         } catch (e: TransientWorkException) {
-            if (job.retryCount >= MAX_AUTOMATIC_RETRY_ATTEMPTS) {
-                val exhaustedMessage = UserMessage(
-                    R.string.transcription_retries_exhausted,
-                    listOf(QuantityText(R.plurals.transcription_attempt_count, job.retryCount + 1), e.userMessage),
-                )
-                handleTerminalFailure(jobId, executionOwnerId, displayName, postTranscriptionWorkSpec, exhaustedMessage)
-                JobRunOutcome.Failure
-            } else {
-                val retryMessage = UserMessage(R.string.transcription_retry_notification_body, listOf(e.userMessage))
-                withContext(NonCancellable + ioDispatcher) {
-                    requireOwnedUpdate(repository.markRetryScheduled(jobId, executionOwnerId))
-                }
-                backgroundShareNotifier.cancelBackgroundProcessing(jobId)
-                backgroundShareNotifier.showRetryScheduled(jobId, displayName, retryMessage)
-                JobRunOutcome.Retry
-            }
+            retryOrFail(job, executionOwnerId, postTranscriptionWorkSpec, e.userMessage, onProgressNotification)
         } catch (e: Exception) {
             // Every other failure is terminal. The claim must be released here: stale claims are only
             // recovered for previous processes, so a held claim would stall the queue until process death.
@@ -157,8 +122,39 @@ class TranscriptionExecutionRunner @Inject constructor(
                 postTranscriptionWorkSpec,
                 terminalFailureMessage(e),
             )
-            JobRunOutcome.Failure
         }
+    }
+
+    private suspend fun retryOrFail(
+        job: TranscriptionJob,
+        executionOwnerId: String,
+        postTranscriptionWorkSpec: PostTranscriptionWorkSpec?,
+        reason: UserMessage,
+        onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
+    ) {
+        if (job.retryCount >= MAX_AUTOMATIC_RETRY_ATTEMPTS) {
+            val exhaustedMessage = UserMessage(
+                R.string.transcription_retries_exhausted,
+                listOf(QuantityText(R.plurals.transcription_attempt_count, job.retryCount + 1), reason),
+            )
+            handleTerminalFailure(
+                job.id,
+                executionOwnerId,
+                job.displayName,
+                postTranscriptionWorkSpec,
+                exhaustedMessage,
+            )
+            return
+        }
+        val scheduled = withContext(NonCancellable + ioDispatcher) {
+            repository.markRetryScheduled(job.id, executionOwnerId)
+        }
+        if (!scheduled) return
+        onProgressNotification(
+            job.id,
+            job.displayName,
+            UserMessage(R.string.transcription_retry_notification_body, listOf(reason)),
+        )
     }
 
     /** Shows app-written messages as is; other exception text may come from a provider or the platform. */
@@ -173,10 +169,9 @@ class TranscriptionExecutionRunner @Inject constructor(
     private suspend fun executeClaimedJob(
         job: TranscriptionJob,
         executionOwnerId: String,
-        speakerLabelPrefix: String,
         postTranscriptionWorkSpec: PostTranscriptionWorkSpec?,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
-    ): JobRunOutcome {
+    ) {
         onProgressNotification(
             job.id,
             job.displayName,
@@ -198,7 +193,7 @@ class TranscriptionExecutionRunner @Inject constructor(
                 onProgressNotification = onProgressNotification,
             )
             backgroundShareNotifier.cancelBackgroundProcessing(job.id)
-            return JobRunOutcome.Success
+            return
         }
 
         val providerExecution = transcriberFactory.resolveProviderExecution(job.providerName, job.requestedModel)
@@ -224,7 +219,7 @@ class TranscriptionExecutionRunner @Inject constructor(
                     displayName = job.displayName,
                     message = message,
                 )
-                return JobRunOutcome.Failure
+                return
             }
         }
 
@@ -236,13 +231,11 @@ class TranscriptionExecutionRunner @Inject constructor(
             inputMimeType = job.sourceMimeType?.lowercase(),
             providerExecution = providerExecution,
             speakerDiarizationEnabled = job.speakerDiarizationEnabled,
-            speakerLabelPrefix = speakerLabelPrefix,
             hints = job.transcriptionHints(),
             stagedFilePath = job.stagedFilePath,
             onProgressNotification = onProgressNotification,
         )
         backgroundShareNotifier.cancelBackgroundProcessing(job.id)
-        return JobRunOutcome.Success
     }
 
     private suspend fun handleTerminalFailure(
@@ -266,7 +259,6 @@ class TranscriptionExecutionRunner @Inject constructor(
         inputMimeType: String?,
         providerExecution: ProviderExecution,
         speakerDiarizationEnabled: Boolean,
-        speakerLabelPrefix: String,
         hints: TranscriptionHints,
         stagedFilePath: String?,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
@@ -295,7 +287,7 @@ class TranscriptionExecutionRunner @Inject constructor(
                     }
                 },
             )
-            val transcribeInput: suspend (PreparedAudioInput, ChunkPosition?) -> TranscriptionData = { input, part ->
+            val transcribeInput: TranscribeInput = { input, part, onSuccess ->
                 runProviderTranscription(
                     jobId = jobId,
                     executionOwnerId = executionOwnerId,
@@ -303,22 +295,23 @@ class TranscriptionExecutionRunner @Inject constructor(
                     preparedInput = input,
                     providerExecution = providerExecution,
                     speakerDiarizationEnabled = speakerDiarizationEnabled,
-                    speakerLabelPrefix = speakerLabelPrefix,
                     hints = hints,
                     part = part,
+                    onSuccess = onSuccess,
                     onProgressNotification = onProgressNotification,
                 )
             }
             val result = when (val input = preparedInput) {
                 is PreparedAudioInput.Chunked -> transcribeParts(
                     jobId = jobId,
+                    executionOwnerId = executionOwnerId,
                     input = input,
                     usingMicrosoftSpeech = usingMicrosoftSpeech,
                     speakerDiarizationEnabled = speakerDiarizationEnabled,
                     transcribeInput = transcribeInput,
                 )
 
-                else -> transcribeInput(input, null)
+                else -> transcribeInput(input, null) {}
             }
             val transcript = result.copy(
                 text = result.text.ifBlank { applicationContext.getString(R.string.transcription_no_text_found) },
@@ -348,16 +341,19 @@ class TranscriptionExecutionRunner @Inject constructor(
     // Parts run one at a time so only one extracted part file exists beside the converted recording.
     private suspend fun transcribeParts(
         jobId: Int,
+        executionOwnerId: String,
         input: PreparedAudioInput.Chunked,
         usingMicrosoftSpeech: Boolean,
         speakerDiarizationEnabled: Boolean,
-        transcribeInput: suspend (PreparedAudioInput, ChunkPosition?) -> TranscriptionData,
+        transcribeInput: TranscribeInput,
     ): TranscriptionData {
         val partCount = input.chunks.size
-        val parts = input.chunks.indices.map { index ->
+        val parts = transcribeMissingParts(input.chunks, repository.getTranscribedParts(jobId)) { index, chunk ->
             val partInput = audioPreparer.preparePart(jobId, input, index, usingMicrosoftSpeech)
             try {
-                transcribeInput(partInput, ChunkPosition(index + 1, partCount))
+                transcribeInput(partInput, ChunkPosition(index + 1, partCount)) { data ->
+                    requireOwnedUpdate(repository.saveTranscribedPart(jobId, executionOwnerId, chunk, data))
+                }
             } finally {
                 partInput.tempFileToClean?.let(audioPreparer::deleteTemporaryFile)
             }
@@ -379,16 +375,16 @@ class TranscriptionExecutionRunner @Inject constructor(
         preparedInput: PreparedAudioInput,
         providerExecution: ProviderExecution,
         speakerDiarizationEnabled: Boolean,
-        speakerLabelPrefix: String,
         hints: TranscriptionHints,
         part: ChunkPosition?,
+        onSuccess: suspend (TranscriptionData) -> Unit,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
     ): TranscriptionData {
         val transcriber = transcriberFactory.buildTranscriber(
             preparedInput = preparedInput,
             providerExecution = providerExecution,
             speakerDiarizationEnabled = speakerDiarizationEnabled,
-            speakerLabelPrefix = speakerLabelPrefix,
+            speakerLabelPrefix = applicationContext.getString(R.string.speaker_label_prefix),
             hints = hints,
         )
         var resultData: TranscriptionData? = null
@@ -406,7 +402,13 @@ class TranscriptionExecutionRunner @Inject constructor(
         transcriber.transcribe().collect { result ->
             when (result) {
                 is TranscriptionResult.Loading -> reportProviderStatus(result.message)
-                is TranscriptionResult.Success -> resultData = result.data
+
+                is TranscriptionResult.Success -> {
+                    // Providers may still clean up remotely after this, so a paid result is stored first.
+                    onSuccess(result.data)
+                    resultData = result.data
+                }
+
                 is TranscriptionResult.Error -> throw result.exception
             }
         }
@@ -472,6 +474,13 @@ class TranscriptionExecutionRunner @Inject constructor(
 }
 
 internal data class ChunkPosition(val number: Int, val count: Int)
+
+/** Returns every part's transcript in order, calling [transcribe] only for parts that [saved] lacks. */
+internal suspend fun transcribeMissingParts(
+    chunks: List<AudioChunk>,
+    saved: Map<AudioChunk, TranscriptionData>,
+    transcribe: suspend (index: Int, chunk: AudioChunk) -> TranscriptionData,
+): List<TranscriptionData> = chunks.mapIndexed { index, chunk -> saved[chunk] ?: transcribe(index, chunk) }
 
 /**
  * Joins the transcripts of consecutive parts of one recording. Speaker labels restart in every part, so

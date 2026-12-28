@@ -4,9 +4,7 @@ import androidx.work.ListenableWorker
 import androidx.work.workDataOf
 import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.StoredMessages
-import com.andreacovelli.whispertranscriber.TranscriptionWorker
 import com.andreacovelli.whispertranscriber.UserMessage
-import com.andreacovelli.whispertranscriber.queue.backgroundShareSchedulerJobId
 import com.andreacovelli.whispertranscriber.services.SummarizationResult
 import com.andreacovelli.whispertranscriber.settings.SummarizationSettings
 import com.andreacovelli.whispertranscriber.settings.TranscriptionProvider
@@ -24,7 +22,7 @@ class SummaryWorkerTest {
         val settings = SummarizationSettings(TranscriptionProvider.GEMINI_CUSTOM, "models/custom")
         val calls = mutableListOf<Pair<Int, SummarizationSettings>>()
 
-        runSummaryWork(summaryWorkInput(42, "meeting.m4a", settings)) { jobId, requested ->
+        runSummaryWork(summaryWorkInput(42, settings)) { jobId, requested ->
             calls += jobId to requested
             SummarizationResult(statusMessage = null)
         }
@@ -37,7 +35,7 @@ class SummaryWorkerTest {
         val settings = geminiFlash.copy(style = SummaryStyle.CUSTOM, customPrompt = "Only decisions")
         var requested: SummarizationSettings? = null
 
-        runSummaryWork(summaryWorkInput(5, "call.m4a", settings)) { _, received ->
+        runSummaryWork(summaryWorkInput(5, settings)) { _, received ->
             requested = received
             SummarizationResult(statusMessage = null)
         }
@@ -49,7 +47,7 @@ class SummaryWorkerTest {
     fun statusMessage_isReturnedEncodedInTheWorkOutput() = runBlocking {
         val status = UserMessage(R.string.summarization_status_generated)
 
-        val result = runSummaryWork(summaryWorkInput(7, "audio.wav", geminiFlash)) { _, _ ->
+        val result = runSummaryWork(summaryWorkInput(7, geminiFlash)) { _, _ ->
             SummarizationResult(statusMessage = status)
         }
 
@@ -60,7 +58,7 @@ class SummaryWorkerTest {
 
     @Test
     fun summaryFailure_stillCompletesTheWorkBecauseTheErrorIsStoredOnTheJob() = runBlocking {
-        val result = runSummaryWork(summaryWorkInput(7, "audio.wav", geminiFlash)) { _, _ ->
+        val result = runSummaryWork(summaryWorkInput(7, geminiFlash)) { _, _ ->
             SummarizationResult(statusMessage = null, errorMessage = UserMessage(R.string.provider_request_failed))
         }
 
@@ -92,21 +90,6 @@ class SummaryWorkerTest {
         }
 
         assertEquals(SummarizationSettings(TranscriptionProvider.GEMINI_FLASH, ""), requested)
-    }
-
-    @Test
-    fun notificationIds_areDistinctPerJobAndClearOfOtherForegroundNotifications() {
-        val jobIds = listOf(0, 1, 2, 1_001, 60_000, 200_000, Int.MAX_VALUE)
-        val ids = jobIds.map(::summaryNotificationId)
-
-        assertEquals(jobIds.size, ids.toSet().size)
-        ids.forEach { id ->
-            assertTrue(id < 0)
-            assertTrue(id != TranscriptionWorker.NOTIFICATION_ID)
-        }
-        jobIds.filter { it <= Int.MAX_VALUE - 200_000 }.forEach { jobId ->
-            assertTrue(summaryNotificationId(jobId) != backgroundShareSchedulerJobId(jobId))
-        }
     }
 
     private companion object {

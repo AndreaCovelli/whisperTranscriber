@@ -8,7 +8,7 @@ Share one or more audio files from a file manager or audio player, pick them in 
 ## Features
 
 - **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2 or Gemini (Flash Lite, Flash, Pro, or a custom model)
-- **In-app recording** — record from the microphone, including with the screen off; the recording is saved to `Recordings/WhisperTranscriber` (`Music/WhisperTranscriber` before Android 12) and queued for transcription
+- **In-app recording** — record from the microphone, including with the screen off; the recording is saved as Ogg-Opus to `Recordings/WhisperTranscriber` and queued for transcription, and one cut off by a crash or restart is recovered when the app next starts
 - **Batch processing** — share multiple audio files at once; jobs are staged locally, queued, and processed sequentially
 - **Long recordings** — audio longer than a provider handles well in one request is split at pauses and transcribed in parts
 - **AI summarization** — generate summaries manually or automatically after transcription, with a separately selected Gemini model and a choice of summary styles or a custom prompt (requires a Gemini API key)
@@ -25,7 +25,7 @@ Share one or more audio files from a file manager or audio player, pick them in 
 
 |                          |                                                        |
 |--------------------------|--------------------------------------------------------|
-| **Minimum Android**      | 8.0 Oreo (API 26)                                      |
+| **Minimum Android**      | 14 (API 34)                                            |
 | **Target / Compile SDK** | 36 / 37                                                |
 | **JDK**                  | 21 (resolved automatically via Gradle toolchain)       |
 | **API key**              | Microsoft Speech **or** Gemini (at least one required) |
@@ -216,7 +216,7 @@ Each Microsoft MAI request must be strictly smaller than **250,000,000 bytes** a
 
 Measurable native and converted audio is limited to 9.5 hours. Blocked, truncated,
 or malformed responses preserve staged audio for retry. Transient failures allow
-up to three automatic retries.
+up to three automatic retries, 30, 60, and 120 seconds apart; the files behind it wait.
 
 ### Long recordings
 
@@ -225,7 +225,8 @@ to 16 kHz mono WAV and split into balanced parts of at most 60 minutes (Gemini) 
 110 minutes (Microsoft), up to 9.5 hours in total. Each cut is placed at the quietest
 moment within two minutes of its ideal position. Parts are transcribed one at a time
 and joined in order. Speaker labels restart in each part, so diarized transcripts mark
-where each part begins. A failed part retries the whole recording.
+where each part begins. Finished parts are saved, so a retry with the same transcription
+settings converts the recording again but transcribes only the missing parts.
 
 ### Audio conversion
 
@@ -271,10 +272,11 @@ Configure the transcription and summarizer models, manage API keys, enter a Micr
 ## Architecture
 
 - `MainActivity` hosts Compose navigation; `ShareReceiverActivity` accepts Android share intents through a retained intake ViewModel.
-- `AudioRecordingController` records AAC/M4A with `MediaRecorder` while `AudioRecordingService` holds a microphone foreground service. Finished recordings are copied to shared storage by `RecordingLibrary` and then enter the queue like a picked file.
+- `AudioRecordingController` records Ogg-Opus with `MediaRecorder` while `AudioRecordingService` holds a microphone foreground service. Ogg stays readable up to the moment recording was cut off. `RecordingImporter` copies the file to shared storage through `RecordingLibrary`, queues it like a picked file, and deletes the original only once it is queued; at startup it does the same for files an earlier process left behind.
 - Main, Settings, and History ViewModels expose immutable state through `StateFlow` and use unidirectional data flow: screens dispatch messages, pure reducers compute state, and ViewModels run side effects. History uses Room-backed Paging with date grouping.
-- `TranscriptionQueueService`, `QueueExecutionCoordinator`, and `TranscriptionExecutionRunner` stage, recover, serialize, and persist work across WorkManager and the Android job service.
-- Room stores history, FTS search, and persistent queue state (schema v20). Job progress, errors, and summary errors are stored as message codes and arguments, then translated when shown. Content mutations and claims are transactional; prior-process claims recover independently of surviving scheduler entries.
+- `TranscriptionQueueService`, `QueueExecutionCoordinator`, and `TranscriptionExecutionRunner` stage, recover, serialize, and persist work.
+- `TranscriptionQueueRunner` works through every waiting file inside one Android user-initiated job (`TranscriptionQueueJobService`), which survives restarts. Android only lets the app start this job while it is visible, so a refused start leaves the files queued and a notification asks the user to open the app. WorkManager runs only the summaries requested by hand.
+- Room stores history, FTS search, and persistent queue state (schema v21). Job progress, errors, and summary errors are stored as message codes and arguments, then translated when shown. Content mutations and claims are transactional; prior-process claims recover independently of surviving scheduler entries.
 - `ApiKeyManager` and `KeystoreCrypto` encrypt credentials in DataStore. Provider transports cancel each operation independently.
 - `HardwareAudioConverter` uses MediaExtractor/MediaCodec for 16 kHz mono WAV conversion.
 
@@ -315,14 +317,12 @@ Versions below match the checked-in [version catalog](gradle/libs.versions.toml)
 |-------------------------------------------------|-----------------------------------------------------|
 | `android.permission.INTERNET`                   | Call Microsoft Speech and Gemini APIs               |
 | `android.permission.POST_NOTIFICATIONS`         | Show background progress and result notifications   |
-| `android.permission.FOREGROUND_SERVICE`         | Continue user-requested transcription in background |
-| `android.permission.FOREGROUND_SERVICE_DATA_SYNC` | Declare the foreground data-sync service type     |
-| `android.permission.RUN_USER_INITIATED_JOBS`    | Use Android 14 user-initiated jobs when available   |
+| `android.permission.RUN_USER_INITIATED_JOBS`    | Work through the transcription queue in the background |
+| `android.permission.RECEIVE_BOOT_COMPLETED`     | Resume the transcription queue after a restart      |
 | `android.permission.RECORD_AUDIO`               | Record audio in the app (requested on first use)    |
-| `android.permission.FOREGROUND_SERVICE_MICROPHONE` | Keep recording with the screen off or another app open |
-| `android.permission.WRITE_EXTERNAL_STORAGE` (Android 9 and below) | Save recordings to the shared Music folder |
+| `android.permission.FOREGROUND_SERVICE` and `android.permission.FOREGROUND_SERVICE_MICROPHONE` | Keep recording with the screen off or another app open |
 
-Audio files are accessed via Android share intents — no `READ_EXTERNAL_STORAGE` permission is needed. Recordings are saved through MediaStore on Android 10 and later, which needs no storage permission.
+Audio files are accessed via Android share intents — no `READ_EXTERNAL_STORAGE` permission is needed. Recordings are saved through MediaStore, which needs no storage permission.
 
 ## Repository security
 
