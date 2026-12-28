@@ -27,7 +27,7 @@ class TranscriptionHintsTest {
 
     @Test
     fun parseVocabulary_limitsTermCount() {
-        val terms = parseVocabulary((1..150).joinToString("\n") { "term$it" })
+        val terms = parseVocabulary((1..MAX_VOCABULARY_TERMS + 1).joinToString("\n") { "term$it" })
 
         assertEquals(MAX_VOCABULARY_TERMS, terms.size)
         assertEquals("term1", terms.first())
@@ -37,9 +37,10 @@ class TranscriptionHintsTest {
     fun normalizeTranscriptionLanguage_acceptsOnlySupportedCodes() {
         assertEquals("it", normalizeTranscriptionLanguage(" IT "))
         assertEquals("yue", normalizeTranscriptionLanguage("yue"))
+        assertEquals("hr", normalizeTranscriptionLanguage("hr"))
         assertEquals("", normalizeTranscriptionLanguage("xx"))
         assertEquals("", normalizeTranscriptionLanguage(null))
-        assertEquals(60, TRANSCRIPTION_LANGUAGE_CODES.toSet().size)
+        assertEquals(65, TRANSCRIPTION_LANGUAGE_CODES.toSet().size)
     }
 
     @Test

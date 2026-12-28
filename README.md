@@ -7,7 +7,7 @@ Share one or more audio files from a file manager or audio player, pick them in 
 
 ## Features
 
-- **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2 or Gemini (Flash Lite, Flash, Pro, or a custom model)
+- **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2.5 or Gemini (Flash Lite, Flash, Pro, or a custom model)
 - **In-app recording** — record from the microphone, including with the screen off; the recording is saved as Ogg-Opus to `Recordings/WhisperTranscriber` and queued for transcription, and one cut off by a crash or restart is recovered when the app next starts
 - **Batch processing** — share multiple audio files at once; jobs are staged locally, queued, and processed sequentially
 - **Long recordings** — audio longer than a provider handles well in one request is split at pauses and transcribed in parts
@@ -185,7 +185,7 @@ shapes summaries as an automatic summary, key points, action items, meeting minu
 your own prompt; queued audio keeps the style chosen when it was queued, like the summarizer
 model. On a job card, the menu next to **Summarize** picks a different style for that one
 summary, and **Summarize again** replaces an existing summary in any style. **Speaker Diarization**
-is available for Microsoft MAI Transcribe 2 and Gemini transcription and labels
+is available for Microsoft MAI Transcribe 2.5 and Gemini transcription and labels
 speakers when they can be distinguished.
 
 Enable **Stay in current app when sharing** to queue audio without opening the main
@@ -203,7 +203,7 @@ The Microsoft endpoint setting accepts either an Azure Speech region such as `ea
 ### Microsoft MAI Transcribe flow
 
 1. The audio file is sent in a single request to the Azure Speech `transcriptions:transcribe` endpoint using API version `2025-10-15`.
-2. The request enables enhanced mode with model `MAI-Transcribe-2`.
+2. The request enables enhanced mode with model `MAI-Transcribe-2.5`.
 3. The API processes the audio and returns the full transcript in the response.
 4. The finished transcript is saved to local history.
 

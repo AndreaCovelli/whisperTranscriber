@@ -9,15 +9,16 @@ import java.util.Locale
  */
 data class TranscriptionHints(val languageCode: String = "", val vocabulary: List<String> = emptyList())
 
-internal const val MAX_VOCABULARY_TERMS = 100
+/** MAI-Transcribe-2.5 accepts 10,000 words in total, and one term can hold several words. */
+internal const val MAX_VOCABULARY_TERMS = 500
 internal const val MAX_VOCABULARY_TERM_LENGTH = 100
 
-/** Language codes MAI-Transcribe-2 accepts in `locales`. Gemini receives the same choice as a prompt hint. */
+/** Language codes MAI-Transcribe-2.5 accepts in `locales`. Gemini receives the same choice as a prompt hint. */
 val TRANSCRIPTION_LANGUAGE_CODES: List<String> = listOf(
-    "af", "ar", "as", "az", "bg", "bn", "bs", "ca", "cs", "da", "de", "el", "en", "es", "et", "fa", "fi",
-    "fil", "fr", "gl", "gu", "he", "hi", "hu", "hy", "id", "is", "it", "ja", "kk", "kn", "ko", "lt", "lv",
-    "mk", "ml", "mr", "ms", "nb", "ne", "nl", "or", "pa", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "sw",
-    "ta", "te", "th", "tr", "uk", "ur", "vi", "yue", "zh",
+    "af", "ar", "as", "az", "bg", "bn", "bs", "ca", "cs", "cy", "da", "de", "el", "en", "es", "et", "fa",
+    "fi", "fil", "fr", "gl", "gu", "he", "hi", "hr", "hu", "hy", "id", "is", "it", "ja", "jv", "kk", "kn",
+    "ko", "lt", "lv", "mk", "ml", "mr", "ms", "my", "nb", "ne", "nl", "or", "pa", "pl", "pt", "ro", "ru",
+    "sk", "sl", "sr", "sv", "sw", "ta", "te", "th", "tr", "uk", "ur", "vi", "yue", "zh",
 )
 
 /** Returns [code] when it is a supported language, otherwise "" for automatic detection. */

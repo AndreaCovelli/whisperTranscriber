@@ -30,10 +30,10 @@ import org.junit.Test
 
 class TranscriptionProvidersTest {
     @Test
-    fun microsoftMaiPreset_usesMaiTranscribe2() {
-        assertEquals("MAI-Transcribe-2", MICROSOFT_MAI_TRANSCRIBE_MODEL)
+    fun microsoftMaiPreset_usesMaiTranscribe25() {
+        assertEquals("MAI-Transcribe-2.5", MICROSOFT_MAI_TRANSCRIBE_MODEL)
         assertEquals("2025-10-15", MICROSOFT_SPEECH_API_VERSION)
-        assertEquals("MAI-Transcribe-2", TranscriptionProvider.MICROSOFT_MAI_TRANSCRIBE.modelName)
+        assertEquals("MAI-Transcribe-2.5", TranscriptionProvider.MICROSOFT_MAI_TRANSCRIBE.modelName)
     }
 
     @Test
