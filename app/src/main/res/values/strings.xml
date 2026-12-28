@@ -231,7 +231,7 @@
 
     <!-- Provider labels -->
     <string name="provider_name_microsoft_speech">Microsoft Speech</string>
-    <string name="provider_label_microsoft">Microsoft MAI Transcribe 2.5</string>
+    <string name="provider_label_microsoft">Microsoft MAI Transcribe</string>
     <string name="provider_label_gemini_custom">Gemini Custom</string>
     <string name="provider_custom_model_not_set">Custom Gemini model (not set)</string>
 
