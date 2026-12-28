@@ -6,7 +6,9 @@ import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.annotation.OptIn
+import androidx.media3.common.ParserException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.DefaultExtractorInput
 import androidx.media3.extractor.Extractor
@@ -23,6 +25,7 @@ import com.andreacovelli.whispertranscriber.UserFacingIOException
 import com.andreacovelli.whispertranscriber.UserFacingIllegalStateException
 import com.andreacovelli.whispertranscriber.UserMessage
 import java.io.EOFException
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -66,7 +69,7 @@ internal object EncodedAudioSources {
      * platform extractor already reads in large blocks, and for formats no decoder on the device accepts.
      */
     fun openInProcess(context: Context, inputUri: Uri): DecodableAudioSource? {
-        val source = openMedia3(context, inputUri) ?: return null
+        val source = openMedia3OrNull(openDescriptor(context, inputUri)) ?: return null
         val decoderName = findDecoder(source.format)
         if (decoderName == null) {
             source.release()
@@ -75,6 +78,41 @@ internal object EncodedAudioSources {
         // Media3 reports no duration for ADTS AAC or AMR; the platform extractor scans their frames for one.
         val durationUs = source.durationUs.takeIf { it > 0 } ?: readPlatformDurationUs(context, inputUri)
         return DecodableAudioSource(source, decoderName, durationUs)
+    }
+
+    /**
+     * Whether [inputUri] is a container with audio in it. Unlike a decoder, this needs no media service.
+     * Throws an [IOException] when the file cannot be opened or read, which says nothing about its content.
+     */
+    @OptIn(UnstableApi::class)
+    @Suppress("TooGenericExceptionCaught")
+    fun hasReadableAudio(context: Context, inputUri: Uri): Boolean {
+        val source = try {
+            openMedia3(openDescriptor(context, inputUri))
+        } catch (_: ParserException) {
+            null
+        } catch (_: EOFException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        } ?: return false
+        return try {
+            source.sampleSize > 0
+        } finally {
+            source.releaseQuietly()
+        }
+    }
+
+    /** The duration of [file] read in-process, or -1 if its container is unsupported or reports none. */
+    fun readDurationUs(file: File): Long {
+        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val source =
+            openMedia3OrNull(AssetFileDescriptor(descriptor, 0, AssetFileDescriptor.UNKNOWN_LENGTH)) ?: return -1L
+        return try {
+            source.durationUs
+        } finally {
+            source.releaseQuietly()
+        }
     }
 
     fun openPlatform(context: Context, inputUri: Uri): DecodableAudioSource {
@@ -92,10 +130,20 @@ internal object EncodedAudioSources {
 
     // Media3 extractors report malformed input with unchecked exceptions too; any failure means the platform
     // extractor should read the file instead.
-    @OptIn(UnstableApi::class)
     @Suppress("TooGenericExceptionCaught")
-    private fun openMedia3(context: Context, inputUri: Uri): Media3AudioSource? {
-        val descriptor = openDescriptor(context, inputUri)
+    private fun openMedia3OrNull(descriptor: AssetFileDescriptor): Media3AudioSource? = try {
+        openMedia3(descriptor)
+    } catch (error: IOException) {
+        android.util.Log.i(TAG, "Media3 cannot read the input; using the platform extractor", error)
+        null
+    } catch (error: RuntimeException) {
+        android.util.Log.i(TAG, "Media3 cannot read the input; using the platform extractor", error)
+        null
+    }
+
+    /** Returns null for containers the in-process extractors do not handle; malformed input throws. */
+    @OptIn(UnstableApi::class)
+    private fun openMedia3(descriptor: AssetFileDescriptor): Media3AudioSource? {
         var source: Media3AudioSource? = null
         var prepared = false
         try {
@@ -105,10 +153,6 @@ internal object EncodedAudioSources {
             val extractor = sniffExtractor(input) ?: return null
             source = Media3AudioSource(extractor, reader, input, onRelease = { descriptor.closeQuietly() })
             prepared = source.prepare()
-        } catch (error: IOException) {
-            android.util.Log.i(TAG, "Media3 cannot read the input; using the platform extractor", error)
-        } catch (error: RuntimeException) {
-            android.util.Log.i(TAG, "Media3 cannot read the input; using the platform extractor", error)
         } finally {
             // The source closes the descriptor once it exists.
             if (!prepared && source != null) {

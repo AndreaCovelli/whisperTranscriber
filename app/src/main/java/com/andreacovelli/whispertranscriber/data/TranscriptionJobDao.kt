@@ -286,6 +286,9 @@ interface TranscriptionJobDao {
     @Query("SELECT * FROM active_jobs WHERE id = :id")
     suspend fun getJobById(id: Int): TranscriptionJob?
 
+    @Query("SELECT EXISTS(SELECT 1 FROM active_jobs WHERE uri = :uri)")
+    suspend fun existsWithUri(uri: String): Boolean
+
     @Query("SELECT historyId FROM active_jobs WHERE id = :jobId")
     suspend fun getHistoryIdByJobId(jobId: Int): Int?
 

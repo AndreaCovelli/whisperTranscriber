@@ -236,15 +236,7 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             reduce(MainMsg.StatusChanged(UserMessage.verbatim(QuantityText(R.plurals.main_queuing_files, uris.size))))
             val firstCreatedJobId = try {
-                val queueSettings = settings.getTranscriptionQueueSettings()
-                val result = queueService.enqueueSharedAudio(
-                    uris = uris,
-                    provider = queueSettings.provider,
-                    customModelName = queueSettings.customModelName,
-                    speakerDiarizationEnabled = queueSettings.speakerDiarizationEnabled,
-                    hints = queueSettings.hints(),
-                    postTranscriptionWorkSpec = queueService.resolveAutomaticSummarizationWorkSpec(),
-                )
+                val result = queueService.enqueueWithCurrentSettings(uris)
                 reduce(MainMsg.StatusChanged(result.statusMessage))
                 result.firstCreatedJobId
             } catch (e: IOException) {
@@ -262,12 +254,11 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    // A saved recording joins the queue exactly like a picked file, so retries and history behave the same.
     private suspend fun handleRecordingOutcome(outcome: RecordingOutcome) {
         when (outcome) {
             is RecordingOutcome.Saved -> {
                 _events.send(outcome.savedMessage)
-                dispatch(MainMsg.SharedAudioReceived(listOf(outcome.uri)))
+                reduce(MainMsg.RecordingQueued(outcome.queued))
             }
 
             is RecordingOutcome.Failed -> reduce(MainMsg.StatusChanged(outcome.message))

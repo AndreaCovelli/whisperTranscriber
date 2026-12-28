@@ -206,6 +206,8 @@ class TranscriptionRepository @Inject constructor(
 
     suspend fun getJob(jobId: Int): TranscriptionJob? = jobDao.getJobById(jobId)
 
+    suspend fun hasJobForUri(uri: String): Boolean = jobDao.existsWithUri(uri)
+
     suspend fun getTranscriptForJob(jobId: Int): String = historyDao.getByJobId(jobId)?.text.orEmpty()
 
     /** The next file to transcribe: queued, or waiting for an automatic retry. */

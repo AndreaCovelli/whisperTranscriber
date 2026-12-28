@@ -1,9 +1,9 @@
 package com.andreacovelli.whispertranscriber.recording
 
 import android.content.Context
-import android.database.SQLException
 import android.media.MediaRecorder
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.andreacovelli.whispertranscriber.AudioRecordingService
 import com.andreacovelli.whispertranscriber.R
@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Owns the single in-app microphone recording. [AudioRecordingService] keeps the process in the
@@ -33,10 +35,17 @@ import kotlinx.coroutines.launch
 @Singleton
 class AudioRecordingController @Inject constructor(
     @param:ApplicationContext private val context: Context,
-    private val library: RecordingLibrary,
+    private val importer: RecordingImporter,
     @param:ApplicationScope private val applicationScope: CoroutineScope,
 ) {
-    private class Session(val recorder: MediaRecorder, val file: File, val displayName: String)
+    private class Session(val recorder: MediaRecorder, val file: File)
+
+    private val directory = File(context.noBackupFilesDir, RECORDING_DIR)
+    private val importMutex = Mutex()
+
+    // The file being recorded or saved, which recovery must leave alone. Set before the file exists.
+    @Volatile
+    private var activeFile: File? = null
 
     private val _state = MutableStateFlow<RecordingState>(RecordingState.Idle)
     val state: StateFlow<RecordingState> = _state.asStateFlow()
@@ -59,7 +68,7 @@ class AudioRecordingController @Inject constructor(
         }
     }
 
-    /** Finishes the recording, saves it to shared storage, and reports it through [outcomes]. */
+    /** Finishes the recording, saves and queues it, and reports the result through [outcomes]. */
     fun stop() {
         when (_state.value) {
             RecordingState.Starting -> _state.value = RecordingState.Idle
@@ -80,14 +89,11 @@ class AudioRecordingController @Inject constructor(
     /** Called by [AudioRecordingService] once it runs in the foreground. */
     internal fun openMicrophone(): Boolean {
         if (_state.value != RecordingState.Starting) return false
-        val startedAtMillis = System.currentTimeMillis()
-        val directory = File(context.noBackupFilesDir, RECORDING_DIR).apply { mkdirs() }
-        // Only one recording runs at a time, so anything left here was cut off when the process died.
-        directory.listFiles()?.forEach(File::delete)
-        val file = File(directory, "$RECORDING_FILE_PREFIX$startedAtMillis.$RECORDING_FILE_EXTENSION")
+        val file = File(directory.apply { mkdirs() }, recorderFileName(System.currentTimeMillis()))
+        activeFile = file
         val recorder = MediaRecorder(context)
         try {
-            recorder.configure(file)
+            configure(recorder, file)
             recorder.prepare()
             recorder.start()
         } catch (_: IOException) {
@@ -96,11 +102,7 @@ class AudioRecordingController @Inject constructor(
             // MediaRecorder reports a busy or unavailable microphone as a bare RuntimeException.
             return failToOpen(recorder, file)
         }
-        session = Session(
-            recorder = recorder,
-            file = file,
-            displayName = recordingFileName(context.getString(R.string.recording_file_label), startedAtMillis),
-        )
+        session = Session(recorder, file)
         _state.value = RecordingState.Recording(SystemClock.elapsedRealtime())
         return true
     }
@@ -112,27 +114,48 @@ class AudioRecordingController @Inject constructor(
         _outcomes.trySend(RecordingOutcome.Failed(UserMessage(R.string.recording_start_failed)))
     }
 
+    /** Saves and queues recordings that a crash, restart, or failed import left behind. */
+    internal suspend fun recoverInterruptedRecordings() {
+        directory.listFiles().orEmpty().sorted().forEach { file ->
+            val outcome = importMutex.withLock {
+                if (file == activeFile || !file.exists()) {
+                    null
+                } else {
+                    importer.import(file, R.string.recording_recovered)
+                }
+            }
+            outcome?.let(_outcomes::trySend)
+        }
+    }
+
     private fun failToOpen(recorder: MediaRecorder, file: File): Boolean {
         recorder.release()
         file.delete()
+        activeFile = null
         abortStart()
         return false
     }
 
-    private fun MediaRecorder.configure(file: File) {
-        setAudioSource(MediaRecorder.AudioSource.MIC)
-        setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-        setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-        setAudioChannels(1)
-        setAudioSamplingRate(RECORDING_SAMPLE_RATE_HZ)
-        setAudioEncodingBitRate(RECORDING_BIT_RATE)
-        setMaxFileSize(MAX_RECORDING_BYTES)
-        setOutputFile(file.absolutePath)
-        // Reaching the size cap keeps what was recorded; transcribing it is better than losing it.
-        setOnInfoListener { _, what, _ ->
-            if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) stop()
+    // Ogg stays readable up to the last page written, so a recording cut off by a crash or restart is not lost.
+    private fun configure(recorder: MediaRecorder, file: File) {
+        recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+        recorder.setOutputFormat(MediaRecorder.OutputFormat.OGG)
+        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.OPUS)
+        recorder.setAudioChannels(1)
+        recorder.setAudioSamplingRate(RECORDING_SAMPLE_RATE_HZ)
+        recorder.setAudioEncodingBitRate(RECORDING_BIT_RATE)
+        recorder.setMaxFileSize(MAX_RECORDING_PACKET_BYTES)
+        recorder.setMaxDuration(MAX_RECORDING_SECONDS * 1_000)
+        recorder.setOutputFile(file.absolutePath)
+        // Reaching a cap keeps what was recorded; transcribing it is better than losing it.
+        recorder.setOnInfoListener { _, what, _ ->
+            when (what) {
+                MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED,
+                MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED,
+                -> stop()
+            }
         }
-        setOnErrorListener { _, _, _ -> stop() }
+        recorder.setOnErrorListener { _, _, _ -> stop() }
     }
 
     private fun finish(keep: Boolean) {
@@ -140,49 +163,38 @@ class AudioRecordingController @Inject constructor(
         session = null
         _state.value = RecordingState.Saving
         applicationScope.launch {
-            try {
-                val stopped = stopRecorder(current.recorder)
-                val outcome = when {
-                    !stopped -> RecordingOutcome.Failed(UserMessage(R.string.recording_finish_failed))
-                    keep -> save(current)
-                    else -> null
+            stopRecorder(current.recorder)
+            importMutex.withLock {
+                try {
+                    // Queued before the state turns idle: Android accepts the queue job from the background
+                    // only while the recording service is still in the foreground.
+                    if (keep) {
+                        importer.import(current.file, R.string.recording_saved_to_recordings)?.let(_outcomes::trySend)
+                    } else {
+                        current.file.delete()
+                    }
+                } finally {
+                    activeFile = null
+                    _state.value = RecordingState.Idle
                 }
-                outcome?.let { _outcomes.send(it) }
-            } finally {
-                current.recorder.release()
-                current.file.delete()
-                _state.value = RecordingState.Idle
             }
         }
     }
 
-    // stop() throws when no audio was captured, for example right after the recording began.
-    private fun stopRecorder(recorder: MediaRecorder): Boolean = try {
-        recorder.stop()
-        true
-    } catch (_: RuntimeException) {
-        false
+    // stop() throws when no audio was captured, for example right after the recording began, or when the
+    // recorder already failed. The importer decides whether the file is usable.
+    private fun stopRecorder(recorder: MediaRecorder) {
+        try {
+            recorder.stop()
+        } catch (_: RuntimeException) {
+            Log.w(TAG, "Recorder did not stop cleanly")
+        } finally {
+            recorder.release()
+        }
     }
-
-    private suspend fun save(session: Session): RecordingOutcome = try {
-        val uri = library.publish(session.file, session.displayName)
-        RecordingOutcome.Saved(uri, R.string.recording_saved_to_recordings)
-    } catch (_: IOException) {
-        saveFailed()
-    } catch (_: SecurityException) {
-        saveFailed()
-    } catch (_: SQLException) {
-        saveFailed()
-    } catch (_: IllegalArgumentException) {
-        saveFailed()
-    } catch (_: IllegalStateException) {
-        saveFailed()
-    }
-
-    private fun saveFailed(): RecordingOutcome = RecordingOutcome.Failed(UserMessage(R.string.recording_save_failed))
 
     private companion object {
+        const val TAG = "AudioRecording"
         const val RECORDING_DIR = "recordings"
-        const val RECORDING_FILE_PREFIX = "recording_"
     }
 }

@@ -1,6 +1,7 @@
 package com.andreacovelli.whispertranscriber
 
 import android.net.Uri
+import com.andreacovelli.whispertranscriber.services.QueuedShareResult
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_COMPLETED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 import com.andreacovelli.whispertranscriber.ui.main.JobRevealRequest
@@ -106,6 +107,28 @@ class MainRevealRequestTest {
             queued.jobRevealRequest,
         )
         assertEquals(JobRevealRequest.Ready(token, jobId = 42), presented.jobRevealRequest)
+    }
+
+    @Test
+    fun queuedRecording_isRevealedOnceItsJobAppears() {
+        val status = UserMessage(R.string.main_waiting_for_audios)
+
+        val queued = MainReducer.reduce(
+            MainUiState(jobsLoaded = true),
+            MainMsg.RecordingQueued(QueuedShareResult(1, status, firstCreatedJobId = 7)),
+        )
+        val beforeTheJob = MainReducer.reduce(
+            queued,
+            MainMsg.JobPresentationChanged(jobs = emptyList(), batchProgressState = null),
+        )
+        val presented = MainReducer.reduce(
+            beforeTheJob,
+            MainMsg.JobPresentationChanged(jobs = listOf(testJob(id = 7)), batchProgressState = null),
+        )
+
+        assertEquals(status, queued.status)
+        assertEquals(1L, queued.mainNavigationRequest?.token)
+        assertEquals(JobRevealRequest.Ready(1L, jobId = 7), presented.jobRevealRequest)
     }
 
     @Test

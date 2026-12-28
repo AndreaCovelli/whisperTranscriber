@@ -1,6 +1,8 @@
 package com.andreacovelli.whispertranscriber
 
+import android.content.ContentValues
 import android.net.Uri
+import android.os.Environment
 import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -9,12 +11,14 @@ import com.andreacovelli.whispertranscriber.recording.RecordingLibrary
 import com.andreacovelli.whispertranscriber.recording.recordingFileName
 import com.andreacovelli.whispertranscriber.transcription.TranscriptionMimeSupport
 import java.io.File
+import java.io.FileNotFoundException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -23,7 +27,7 @@ import org.junit.runner.RunWith
 class RecordingLibraryInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val library = RecordingLibrary(context, Dispatchers.IO)
-    private val source = File(context.cacheDir, "recording-library-test.m4a")
+    private val source = File(context.cacheDir, "recording-library-test.ogg")
     private var published: Uri? = null
 
     @After
@@ -34,9 +38,8 @@ class RecordingLibraryInstrumentedTest {
 
     @Test
     fun publish_savesReadableAudioThatTheShareIntakeAccepts() = runBlocking {
-        // An MP4 "ftyp" box at offset 4, as MediaRecorder writes for M4A output.
         val bytes = ByteArray(4_096) { index -> index.toByte() }
-        "ftypM4A ".toByteArray().copyInto(bytes, destinationOffset = 4)
+        "OggS".toByteArray().copyInto(bytes)
         source.writeBytes(bytes)
         val displayName = recordingFileName("Recording", System.currentTimeMillis())
 
@@ -51,11 +54,7 @@ class RecordingLibraryInstrumentedTest {
         ).use { cursor ->
             checkNotNull(cursor).moveToFirst()
             assertEquals(displayName, cursor.getString(0))
-            // MediaStore derives the type from the extension (audio/mpeg for .m4a on some versions);
-            // the upload path recognizes the MP4 container regardless.
-            val storedMimeType = cursor.getString(1)
-            assertTrue(storedMimeType.startsWith("audio/"))
-            assertEquals("audio/mp4", TranscriptionMimeSupport.resolveUploadMimeType(storedMimeType, bytes))
+            assertEquals("audio/ogg", TranscriptionMimeSupport.resolveUploadMimeType(cursor.getString(1), bytes))
         }
         assertArrayEquals(bytes, checkNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() })
 
@@ -64,5 +63,57 @@ class RecordingLibraryInstrumentedTest {
             assertEquals(displayName, prepared.displayName)
             assertArrayEquals(bytes, prepared.stagedFile.readBytes())
         }
+    }
+
+    @Test
+    fun publishAgain_returnsTheFinishedCopyInsteadOfDuplicatingIt() = runBlocking {
+        source.writeBytes(ByteArray(4_096) { index -> index.toByte() })
+        val displayName = recordingFileName("Recording", System.currentTimeMillis())
+
+        val first = library.publish(source, displayName).also { published = it }
+
+        assertEquals(first, library.publish(source, displayName))
+    }
+
+    @Test
+    fun publish_keepsAnotherRecordingWithTheSameNameAndSize() = runBlocking {
+        val displayName = recordingFileName("Recording", System.currentTimeMillis())
+        source.writeBytes(ByteArray(4_096) { 1 })
+        val first = library.publish(source, displayName)
+        val secondBytes = ByteArray(4_096) { 2 }
+        source.writeBytes(secondBytes)
+
+        val second = library.publish(source, displayName).also { published = it }
+
+        assertNotEquals(first, second)
+        assertArrayEquals(
+            secondBytes,
+            checkNotNull(context.contentResolver.openInputStream(second)).use { it.readBytes() },
+        )
+        assertEquals(1, context.contentResolver.delete(first, null, null))
+    }
+
+    @Test
+    fun publish_replacesACopyThatWasInterruptedHalfway() = runBlocking {
+        source.writeBytes(ByteArray(4_096) { index -> index.toByte() })
+        val displayName = recordingFileName("Recording", System.currentTimeMillis())
+        val interrupted = checkNotNull(
+            context.contentResolver.insert(
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
+                    put(MediaStore.Audio.Media.MIME_TYPE, "audio/ogg")
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_RECORDINGS}/WhisperTranscriber")
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
+                },
+            ),
+        )
+
+        val uri = library.publish(source, displayName).also { published = it }
+
+        assertNotEquals(interrupted, uri)
+        assertThrows(FileNotFoundException::class.java) { context.contentResolver.openInputStream(interrupted) }
+        val saved = checkNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+        assertArrayEquals(source.readBytes(), saved)
     }
 }

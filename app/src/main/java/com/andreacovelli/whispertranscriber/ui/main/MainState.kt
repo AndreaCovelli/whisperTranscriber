@@ -6,6 +6,7 @@ import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.recording.RecordingState
+import com.andreacovelli.whispertranscriber.services.QueuedShareResult
 import com.andreacovelli.whispertranscriber.settings.TranscriptionProvider
 import com.andreacovelli.whispertranscriber.summary.SummaryStyle
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
@@ -52,6 +53,7 @@ sealed interface JobRevealRequest {
 sealed interface MainMsg {
     data class SharedAudioReceived(val uris: List<Uri>) : MainMsg
     data class SharedAudioQueueFinished(val requestToken: Long, val firstCreatedJobId: Int?) : MainMsg
+    data class RecordingQueued(val result: QueuedShareResult) : MainMsg
     data class BackgroundShareResultOpened(val jobId: Int) : MainMsg
     data class MainNavigationHandled(val requestToken: Long) : MainMsg
     data class JobRevealHandled(val requestToken: Long) : MainMsg
@@ -86,7 +88,11 @@ internal object MainReducer {
 
         is MainMsg.SharedAudioQueueFinished -> finishForegroundShare(state, msg)
 
-        is MainMsg.BackgroundShareResultOpened -> requestBackgroundResultReveal(state, msg.jobId)
+        is MainMsg.RecordingQueued -> state.copy(status = msg.result.statusMessage).let { queued ->
+            msg.result.firstCreatedJobId?.let { jobId -> revealJob(queued, jobId, clearWhenAbsent = false) } ?: queued
+        }
+
+        is MainMsg.BackgroundShareResultOpened -> revealJob(state, msg.jobId, clearWhenAbsent = true)
 
         is MainMsg.MainNavigationHandled -> if (state.mainNavigationRequest?.token == msg.requestToken) {
             state.copy(mainNavigationRequest = null)
@@ -167,7 +173,7 @@ internal object MainReducer {
         )
     }
 
-    private fun requestBackgroundResultReveal(state: MainUiState, jobId: Int): MainUiState {
+    private fun revealJob(state: MainUiState, jobId: Int, clearWhenAbsent: Boolean): MainUiState {
         if (jobId < 0) return state
         val requestToken = state.latestRevealRequestToken + 1
         return resolveJobRevealAfterPresentation(
@@ -177,7 +183,7 @@ internal object MainReducer {
                 jobRevealRequest = JobRevealRequest.AwaitingPresentation(
                     token = requestToken,
                     jobId = jobId,
-                    clearWhenAbsent = true,
+                    clearWhenAbsent = clearWhenAbsent,
                 ),
             ),
         )

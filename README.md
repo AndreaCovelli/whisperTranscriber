@@ -8,7 +8,7 @@ Share one or more audio files from a file manager or audio player, pick them in 
 ## Features
 
 - **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2 or Gemini (Flash Lite, Flash, Pro, or a custom model)
-- **In-app recording** — record from the microphone, including with the screen off; the recording is saved to `Recordings/WhisperTranscriber` and queued for transcription
+- **In-app recording** — record from the microphone, including with the screen off; the recording is saved as Ogg-Opus to `Recordings/WhisperTranscriber` and queued for transcription, and one cut off by a crash or restart is recovered when the app next starts
 - **Batch processing** — share multiple audio files at once; jobs are staged locally, queued, and processed sequentially
 - **Long recordings** — audio longer than a provider handles well in one request is split at pauses and transcribed in parts
 - **AI summarization** — generate summaries manually or automatically after transcription, with a separately selected Gemini model and a choice of summary styles or a custom prompt (requires a Gemini API key)
@@ -272,7 +272,7 @@ Configure the transcription and summarizer models, manage API keys, enter a Micr
 ## Architecture
 
 - `MainActivity` hosts Compose navigation; `ShareReceiverActivity` accepts Android share intents through a retained intake ViewModel.
-- `AudioRecordingController` records AAC/M4A with `MediaRecorder` while `AudioRecordingService` holds a microphone foreground service. Finished recordings are copied to shared storage by `RecordingLibrary` and then enter the queue like a picked file.
+- `AudioRecordingController` records Ogg-Opus with `MediaRecorder` while `AudioRecordingService` holds a microphone foreground service. Ogg stays readable up to the moment recording was cut off. `RecordingImporter` copies the file to shared storage through `RecordingLibrary`, queues it like a picked file, and deletes the original only once it is queued; at startup it does the same for files an earlier process left behind.
 - Main, Settings, and History ViewModels expose immutable state through `StateFlow` and use unidirectional data flow: screens dispatch messages, pure reducers compute state, and ViewModels run side effects. History uses Room-backed Paging with date grouping.
 - `TranscriptionQueueService`, `QueueExecutionCoordinator`, and `TranscriptionExecutionRunner` stage, recover, serialize, and persist work.
 - `TranscriptionQueueRunner` works through every waiting file inside one Android user-initiated job (`TranscriptionQueueJobService`), which survives restarts. Android only lets the app start this job while it is visible, so a refused start leaves the files queued and a notification asks the user to open the app. WorkManager runs only the summaries requested by hand.

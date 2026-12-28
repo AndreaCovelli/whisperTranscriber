@@ -6,6 +6,7 @@ import androidx.work.Configuration
 import com.andreacovelli.whispertranscriber.di.ApplicationScope
 import com.andreacovelli.whispertranscriber.queue.WORK_MANAGER_JOB_ID_RANGE_MAX
 import com.andreacovelli.whispertranscriber.queue.WORK_MANAGER_JOB_ID_RANGE_MIN
+import com.andreacovelli.whispertranscriber.recording.AudioRecordingController
 import com.andreacovelli.whispertranscriber.services.TranscriptionQueueService
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
@@ -23,6 +24,9 @@ class WhisperTranscriberApp :
     lateinit var queueService: TranscriptionQueueService
 
     @Inject
+    lateinit var recordingController: AudioRecordingController
+
+    @Inject
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
 
@@ -30,6 +34,9 @@ class WhisperTranscriberApp :
         super.onCreate()
         applicationScope.launch {
             queueService.recoverAndMaintainQueue()
+        }
+        applicationScope.launch {
+            recordingController.recoverInterruptedRecordings()
         }
         applicationScope.launch {
             queueService.keepQueuedAutoSummaryInSync()

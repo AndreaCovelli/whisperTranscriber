@@ -9,6 +9,7 @@ import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.queue.MAX_NONTERMINAL_JOBS
 import com.andreacovelli.whispertranscriber.recording.AudioRecordingController
+import com.andreacovelli.whispertranscriber.recording.RecordingImporter
 import com.andreacovelli.whispertranscriber.recording.RecordingLibrary
 import com.andreacovelli.whispertranscriber.settings.SummarizationSettings
 import com.andreacovelli.whispertranscriber.settings.TranscriptionProvider
@@ -72,7 +73,13 @@ class MainViewModelInstrumentedTest {
             summaries,
             AudioRecordingController(
                 context,
-                RecordingLibrary(context, Dispatchers.IO),
+                RecordingImporter(
+                    context,
+                    RecordingLibrary(context, Dispatchers.IO),
+                    fixture.repository,
+                    fixture.queue,
+                    Dispatchers.IO,
+                ),
                 CoroutineScope(Dispatchers.IO),
             ),
             Dispatchers.IO,

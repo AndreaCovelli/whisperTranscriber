@@ -322,10 +322,12 @@
     <!-- In-app recording -->
     <string name="recording_file_label">Recording</string>
     <string name="recording_saved_to_recordings">Recording saved to Recordings/WhisperTranscriber.</string>
+    <string name="recording_recovered">Recovered an interrupted recording and saved it to Recordings/WhisperTranscriber.</string>
     <string name="recording_discarded">Recording discarded.</string>
     <string name="recording_start_failed">Could not start recording. Another app may be using the microphone.</string>
     <string name="recording_finish_failed">The recording could not be finished. It may have been too short.</string>
-    <string name="recording_save_failed">Could not save the recording to this device.</string>
+    <string name="recording_save_failed">Could not save the recording to this device. The app tries again the next time it starts.</string>
+    <string name="recording_queue_failed">The recording is saved but could not be queued: %1$s The app tries again the next time it starts.</string>
     <string name="recording_microphone_permission_denied">Allow microphone access to record audio.</string>
 
     <!-- Audio conversion -->

@@ -78,6 +78,7 @@ internal object StoredMessageRegistry {
         "queue_capacity_exceeded" to R.string.queue_capacity_exceeded,
         "queued_audio_unavailable" to R.string.queued_audio_unavailable,
         "recording_finish_failed" to R.string.recording_finish_failed,
+        "recording_queue_failed" to R.string.recording_queue_failed,
         "recording_save_failed" to R.string.recording_save_failed,
         "recording_start_failed" to R.string.recording_start_failed,
         "share_batch_too_large" to R.string.share_batch_too_large,

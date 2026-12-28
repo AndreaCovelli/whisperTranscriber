@@ -50,6 +50,19 @@ class TranscriptionQueueService @Inject constructor(
     private val executionCoordinator: QueueExecutionCoordinator,
     private val operations: JobOperationRegistry,
 ) {
+    /** Queues audio picked or recorded in the app with the saved provider and automatic summary settings. */
+    suspend fun enqueueWithCurrentSettings(uris: List<Uri>): QueuedShareResult {
+        val queueSettings = settings.getTranscriptionQueueSettings()
+        return enqueueSharedAudio(
+            uris = uris,
+            provider = queueSettings.provider,
+            customModelName = queueSettings.customModelName,
+            speakerDiarizationEnabled = queueSettings.speakerDiarizationEnabled,
+            hints = queueSettings.hints(),
+            postTranscriptionWorkSpec = resolveAutomaticSummarizationWorkSpec(),
+        )
+    }
+
     suspend fun enqueueSharedAudio(
         uris: List<Uri>,
         provider: TranscriptionProvider,
