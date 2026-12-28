@@ -6,13 +6,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,9 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -55,26 +55,32 @@ fun ApiKeyCard(
     onResetValidation: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var inputKey by remember { mutableStateOf("") }
+    // Not rememberTextFieldState, which would write the key to the saved instance state.
+    val keyField = remember { TextFieldState() }
     var showKey by remember { mutableStateOf(false) }
-    var revealedSavedKey by remember { mutableStateOf<String?>(null) }
+    var showsSavedKey by remember { mutableStateOf(false) }
     var revealJob by remember { mutableStateOf<Job?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     fun clearRevealedKey() {
         revealJob?.cancel()
         revealJob = null
-        revealedSavedKey = null
+        if (showsSavedKey) keyField.clearText()
+        showsSavedKey = false
         showKey = false
     }
+
+    fun clearKey() {
+        clearRevealedKey()
+        keyField.clearText()
+    }
+
+    fun typedKey() = if (showsSavedKey) "" else keyField.text.toString()
     LaunchedEffect(apiKeyState) {
         if (apiKeyState !is ApiKeyState.Present) clearRevealedKey()
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                clearRevealedKey()
-                inputKey = ""
-            }
+            if (event == Lifecycle.Event.ON_STOP) clearKey()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
@@ -82,7 +88,6 @@ fun ApiKeyCard(
             clearRevealedKey()
         }
     }
-    val fieldValue = inputKey.ifBlank { revealedSavedKey.orEmpty() }
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -90,15 +95,8 @@ fun ApiKeyCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = fieldValue,
-                onValueChange = {
-                    inputKey = it
-                    if (revealedSavedKey != null) {
-                        revealedSavedKey = null
-                    }
-                    onResetValidation()
-                },
+            OutlinedSecureTextField(
+                state = keyField,
                 label = {
                     Text(
                         if (apiKeyState is ApiKeyState.Present) {
@@ -113,21 +111,28 @@ fun ApiKeyCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focusState ->
-                        if (!focusState.isFocused && inputKey.isNotBlank()) onSave(inputKey)
+                        if (!focusState.isFocused && typedKey().isNotBlank()) onSave(typedKey())
                     },
-                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                inputTransformation = {
+                    if (changes.changeCount > 0) {
+                        showsSavedKey = false
+                        onResetValidation()
+                    }
+                },
+                textObfuscationMode = if (showKey) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
                 trailingIcon = {
                     IconButton(onClick = {
-                        revealJob?.cancel()
-                        revealJob = scope.launch {
-                            if (showKey) {
-                                showKey = false
-                                if (inputKey.isBlank()) {
-                                    revealedSavedKey = null
-                                }
-                            } else {
-                                if (inputKey.isBlank() && apiKeyState is ApiKeyState.Present) {
-                                    revealedSavedKey = onLoadSavedKey()
+                        if (showKey) {
+                            clearRevealedKey()
+                        } else {
+                            revealJob?.cancel()
+                            revealJob = scope.launch {
+                                if (typedKey().isBlank() && apiKeyState is ApiKeyState.Present) {
+                                    val savedKey = onLoadSavedKey()
+                                    if (savedKey != null && typedKey().isBlank()) {
+                                        keyField.setTextAndPlaceCursorAtEnd(savedKey)
+                                        showsSavedKey = true
+                                    }
                                 }
                                 showKey = true
                             }
@@ -147,7 +152,6 @@ fun ApiKeyCard(
                         )
                     }
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             )
             ApiKeyStatus(keyValidationState = keyValidationState, apiKeyState = apiKeyState)
 
@@ -157,10 +161,7 @@ fun ApiKeyCard(
             ) {
                 TextButton(onClick = {
                     onForget()
-                    inputKey = ""
-                    revealedSavedKey = null
-                    showKey = false
-                    clearRevealedKey()
+                    clearKey()
                 }) {
                     Text(stringResource(R.string.api_key_forget))
                 }

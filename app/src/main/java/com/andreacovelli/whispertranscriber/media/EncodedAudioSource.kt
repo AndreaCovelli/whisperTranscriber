@@ -161,7 +161,7 @@ internal object EncodedAudioSources {
                 descriptor.closeQuietly()
             }
         }
-        return source?.takeIf { prepared }
+        return source.takeIf { prepared }
     }
 
     /** WAV and AIFF hold raw PCM, and MP3 or ADTS sync patterns can occur by chance in their samples. */

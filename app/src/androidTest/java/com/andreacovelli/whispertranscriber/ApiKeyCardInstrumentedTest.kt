@@ -10,14 +10,15 @@ import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -74,14 +75,14 @@ class ApiKeyCardInstrumentedTest {
         val show = context.getString(R.string.api_key_show)
         val hide = context.getString(R.string.api_key_hide)
         composeRule.onNode(hasSetTextAction()).performTextReplacement("typed-test-value")
-        composeRule.onNode(showsText("typed-test-value")).assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).assert(isMasked(true))
 
         composeRule.onNodeWithContentDescription(show).performClick()
-        composeRule.onNode(showsText("typed-test-value")).assertExists()
+        composeRule.onNode(hasSetTextAction()).assert(isMasked(false)).assert(hasText("typed-test-value"))
         composeRule.onNodeWithContentDescription(show).assertDoesNotExist()
 
         composeRule.onNodeWithContentDescription(hide).performClick()
-        composeRule.onNode(showsText("typed-test-value")).assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).assert(isMasked(true)).assert(hasText("typed-test-value"))
         composeRule.onNodeWithContentDescription(show).assertExists()
     }
 
@@ -98,15 +99,29 @@ class ApiKeyCardInstrumentedTest {
     }
 
     @Test
+    fun revealedKey_isSavedOnlyAfterItIsEdited() {
+        setCard(ApiKeyState.Present, savedKey = "revealed-test-value")
+
+        composeRule.onNodeWithContentDescription(context.getString(R.string.api_key_show)).performClick()
+        composeRule.onNode(hasSetTextAction()).performClick().assert(hasText("revealed-test-value"))
+        composeRule.runOnIdle { focusManager.clearFocus() }
+        composeRule.runOnIdle { assertEquals(emptyList<String>(), calls) }
+
+        composeRule.onNode(hasSetTextAction()).performClick().performTextReplacement("typed-test-value")
+        composeRule.runOnIdle { focusManager.clearFocus() }
+        composeRule.runOnIdle { assertEquals(listOf("reset", "save:typed-test-value"), calls) }
+    }
+
+    @Test
     fun forget_reportsTheActionAndClearsTheTypedKey() {
         setCard(ApiKeyState.Present)
         composeRule.onNode(hasSetTextAction()).performTextReplacement("typed-test-value")
         composeRule.onNodeWithContentDescription(context.getString(R.string.api_key_show)).performClick()
-        composeRule.onNode(showsText("typed-test-value")).assertExists()
+        composeRule.onNodeWithText("typed-test-value").assertExists()
 
         composeRule.onNodeWithText(context.getString(R.string.api_key_forget)).performClick()
 
-        composeRule.onNode(showsText("typed-test-value")).assertDoesNotExist()
+        composeRule.onNodeWithText("typed-test-value").assertDoesNotExist()
         composeRule.onNodeWithContentDescription(context.getString(R.string.api_key_show)).assertExists()
         composeRule.runOnIdle { assertEquals("forget", calls.last()) }
     }
@@ -137,13 +152,13 @@ class ApiKeyCardInstrumentedTest {
         composeRule.onNodeWithText("Enter key").assertExists()
     }
 
-    /** The field's displayed text; its raw input is exposed even while masked. */
-    private fun showsText(value: String) =
-        SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(value))
+    private fun isMasked(masked: Boolean) =
+        SemanticsMatcher.expectValue(SemanticsProperties.IsPasswordObfuscated, masked)
 
-    private fun setCard(keyState: ApiKeyState) = setCard({ keyState }, { KeyValidationState.Idle })
+    private fun setCard(keyState: ApiKeyState, savedKey: String? = null) =
+        setCard({ keyState }, { KeyValidationState.Idle }, savedKey)
 
-    private fun setCard(keyState: () -> ApiKeyState, validation: () -> KeyValidationState) {
+    private fun setCard(keyState: () -> ApiKeyState, validation: () -> KeyValidationState, savedKey: String? = null) {
         composeRule.setContent {
             focusManager = LocalFocusManager.current
             MaterialTheme {
@@ -152,7 +167,7 @@ class ApiKeyCardInstrumentedTest {
                     label = "Enter key",
                     apiKeyState = keyState(),
                     keyValidationState = validation(),
-                    onLoadSavedKey = { null },
+                    onLoadSavedKey = { savedKey },
                     onSave = { calls += "save:$it" },
                     onForget = { calls += "forget" },
                     onResetValidation = { calls += "reset" },

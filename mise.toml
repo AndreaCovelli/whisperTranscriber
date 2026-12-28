@@ -2,8 +2,26 @@
 lockfile = true
 
 [tools]
+java = "temurin-21.0.13.1+2.0.LTS"
+gitleaks = "8.30.1"
 "github:kjanat/actionlint" = "v1.17.1"
 
+[tasks."check:android"]
+description = "Check formatting, run Detekt, lint and JVM tests, and build the debug APK"
+# One invocation shares the compilation and still reports every independent failure.
+run = "./gradlew --continue spotlessCheck detekt lintDebug testDebugUnitTest assembleDebug --console=plain"
+
 [tasks."check:actions"]
-description = "Lint GitHub Actions workflows"
-run = "actionlint"
+description = "Lint GitHub Actions workflows and test their scripts"
+run = ["actionlint", "python3 -B -m unittest discover -s .github/scripts"]
+
+[tasks."check:secrets"]
+description = "Scan the Git history for secrets"
+# The allowlist in .gitleaks.toml is for scans of the working tree. Committed files get the
+# default rules everywhere.
+env = { GITLEAKS_CONFIG_TOML = "[extend]\nuseDefault = true" }
+run = 'gitleaks git --redact --no-banner --log-opts="--full-history --diff-merges=first-parent HEAD"'
+
+[tasks.check]
+description = "Run every repository check that needs no device"
+run = [{ task = "check:actions" }, { task = "check:secrets" }, { task = "check:android" }]

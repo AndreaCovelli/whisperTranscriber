@@ -68,13 +68,15 @@ The app uses:
   artifacts, not disposable generated output.
 - `config/detekt/detekt.yml`: Detekt rules.
 - `gradle/libs.versions.toml`: dependency and plugin versions.
-- `.github/workflows/`: CI, dependency submission, and tagged release automation.
+- `.github/workflows/`: CI, dependency scan and submission, and tagged release automation.
+- `mise.toml`: pinned JDK and tools, and the check tasks that CI runs.
 - `release-guide.txt`: release-keystore setup and release process.
 
 ## Toolchain and Local Setup
 
 - Use the checked-in Gradle wrapper, never a system Gradle installation.
-- The project requires JDK 21 through `kotlin.jvmToolchain(21)`.
+- The project requires JDK 21 through `kotlin.jvmToolchain(21)`. `mise.toml` pins the exact
+  version for CI and local builds, and Gradle never downloads one.
 - The app currently has `minSdk = 34`, `targetSdk = 36`, and `compileSdk` 37.1.
 - The current Room database schema version is 21.
 - Android instrumentation work needs an installed Android SDK and the appropriate
@@ -85,8 +87,7 @@ The app uses:
   $env:JAVA_HOME = Join-Path $env:LOCALAPPDATA "Programs\Android Studio\jbr"
   ```
 
-- On macOS/Linux, ensure `JAVA_HOME` points to a JDK 21 installation if Gradle
-  cannot resolve Java automatically.
+- Elsewhere, run `mise install`, or point `JAVA_HOME` to a JDK 21 installation.
 
 Run only one Gradle invocation at a time in this workspace. Concurrent Gradle runs
 can corrupt Kotlin or KSP incremental caches. Do not use Gradle's `--parallel` flag
@@ -100,6 +101,7 @@ Use `./gradlew` on macOS/Linux and `gradlew.bat` on Windows.
 ./gradlew assembleDebug
 ./gradlew testDebugUnitTest
 ./gradlew spotlessCheck detekt lintDebug
+mise run check # everything CI runs except the dependency scan and device suites
 ./gradlew pixel6Api34DebugAndroidTest
 ./gradlew connectedDebugAndroidTest
 ```
@@ -284,20 +286,26 @@ checks and report exactly what was not run and why.
 - Pull requests should explain user-visible behavior, queue/background effects,
   migrations, and the exact verification performed. Include screenshots for
   visible UI changes.
-- CI runs the quality gate (`spotlessCheck detekt lintDebug`) followed by the
-  debug build and JVM tests (`assembleDebug testDebugUnitTest`) in one job,
-  alongside managed-device instrumentation (`debug` and `minifiedSmoke` suites),
-  security scans, and actionlint for `.github/` changes. Path filters select
-  applicable checks; manual CI runs execute all checks. The `minifiedSmoke` suite
-  runs only for R8, export, and build-configuration changes, no emulator runs for
-  `ci.yml` edits alone, and SBOM and Grype scans run for dependency-file changes
-  and weekly. A push to main whose tree a pull request already validated skips
-  the emulator suites. `Validate` is the required aggregate check.
+- CI runs `mise run check:android`, `check:actions` and `check:secrets`, the `debug` and
+  `minifiedSmoke` managed-device suites, and the dependency scan (SBOM and Grype).
+  `Validate` is the required aggregate check.
+- A check runs when one of its paths, listed in the `select` job, changed in the pull
+  request or, on main, since the last commit that passed. Add any new input of a check to
+  its list. Manual runs execute everything.
+- Pull requests run `minifiedSmoke` only for R8, export, and build changes; main also runs
+  it for any other change in `app/src` except JVM and debug device tests. Main skips a device suite that passed in the
+  pull request on the same files.
+- Edits to `ci.yml` alone start no emulators. Run CI manually on the branch after changing
+  the device job.
+- Only `quality-build` may save the Gradle cache. Other jobs restore the newest entry, so
+  keep them on `cache-read-only: true`.
+- `.github/scripts/device_results.py` fails a device suite unless every `@Test` in its
+  sources ran and passed, so a skipped test fails CI.
 - Dependency updates use `renovate.json`, which extends the shared
   `AndreaCovelli/renovate-config` preset.
-- Use the checked-in `.gitleaks.toml` for Gitleaks filesystem scans so generated
-  Gradle, build, and local-tool directories are skipped; keep Git-history scans
-  enabled for committed content.
+- Use the checked-in `.gitleaks.toml` only for Gitleaks filesystem scans, where it skips
+  generated Gradle, build, and local-tool directories. `mise run check:secrets` scans the
+  Git history with the default rules, so committed files get no exceptions.
 - Run Grype against `app/build/reports/cyclonedx-release/bom.json`, never a
   workspace `dir:` source. The SBOM is already limited to
   `releaseRuntimeClasspath`.
@@ -306,10 +314,8 @@ checks and report exactly what was not run and why.
 - Releases are triggered by tags matching `v*`; the release workflow derives
   `versionName` from the tag and `versionCode` from Git history. Do not create or
   push a release tag unless explicitly requested.
-- Push a release tag only after the push-triggered main CI run for that exact
-  commit has succeeded. The release workflow reuses those checks and fails
-  immediately if that run is still queued or in progress; re-push the tag once CI
-  is green.
+- A release waits for the push-triggered main CI run of the tagged commit and fails if it
+  failed or does not exist. It repeats only the dependency scan.
 
 ## Completion Checklist
 
