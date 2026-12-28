@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -159,6 +160,17 @@ class SettingsScreenInstrumentedTest {
             assertEquals(SettingsMsg.ResetMicrosoftSpeechRegionValidation, messages.first())
             assertEquals(SettingsMsg.SetMicrosoftSpeechRegion("westus2"), messages.last())
         }
+    }
+
+    @Test
+    fun cleanTranscript_toggleSavesTheChoice() {
+        setSettings(SettingsUiState())
+
+        composeRule.onNodeWithContentDescription(context.getString(R.string.settings_clean_transcript))
+            .performScrollTo()
+            .performClick()
+
+        composeRule.runOnIdle { assertEquals(listOf(SettingsMsg.SetCleanTranscript(true)), messages) }
     }
 
     @Test

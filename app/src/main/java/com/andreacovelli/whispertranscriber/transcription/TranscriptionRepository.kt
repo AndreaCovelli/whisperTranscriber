@@ -255,7 +255,8 @@ class TranscriptionRepository @Inject constructor(
             job.requestedModel == requestedModel &&
             job.speakerDiarizationEnabled == speakerDiarizationEnabled &&
             job.languageHint == hints.languageCode &&
-            job.vocabulary == vocabulary
+            job.vocabulary == vocabulary &&
+            job.cleanTranscriptEnabled == hints.cleanTranscript
         if (!sameTranscriptionSettings) jobDao.deleteTranscribedParts(jobId)
         jobDao.retryById(
             jobId = jobId,
@@ -268,6 +269,7 @@ class TranscriptionRepository @Inject constructor(
             speakerDiarizationEnabled = speakerDiarizationEnabled,
             languageHint = hints.languageCode,
             vocabulary = vocabulary,
+            cleanTranscriptEnabled = hints.cleanTranscript,
         )
         jobDao.updateQueuedSummaryStyle(jobId, queuedSummaryStyle, queuedSummaryCustomPrompt)
         RetryResult.ACCEPTED

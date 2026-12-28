@@ -13,6 +13,7 @@ Share one or more audio files from a file manager or audio player, pick them in 
 - **Long recordings** — audio longer than a provider handles well in one request is split at pauses and transcribed in parts
 - **AI summarization** — generate summaries manually or automatically after transcription, with a separately selected Gemini model and a choice of summary styles or a custom prompt (requires a Gemini API key)
 - **Speaker labels** — optionally label distinguishable speakers in Microsoft MAI Transcribe or Gemini transcripts
+- **Clean transcripts** — optionally leave out filler words and, where possible, false starts
 - **Background sharing** — stay in the sharing app while audio is queued, and receive the transcript or summary in a result notification
 - **Transcription history** — all transcripts are saved locally in a searchable Room database
 - **Secure key storage** — API keys are encrypted with AES-256-GCM via Android Keystore and never stored in plaintext
@@ -241,12 +242,12 @@ If the selected provider does not natively support the file's MIME type, `Hardwa
 
 | Provider           | Accepted MIME types                                                                               |
 |--------------------|---------------------------------------------------------------------------------------------------|
-| **Microsoft MAI**  | `audio/wav`, `audio/x-wav`, `audio/wave`, `audio/mp3`, `audio/mpeg`, `audio/flac`, `audio/x-flac` |
+| **Microsoft MAI**  | `audio/wav`, `audio/x-wav`, `audio/wave`, `audio/mp3`, `audio/mpeg`, `audio/flac`, `audio/x-flac`, `audio/ogg` (Opus) |
 | **Gemini**         | `audio/wav`, `audio/x-wav`, `audio/wave`, `audio/mp3`, `audio/mpeg`, `audio/aiff`, `audio/x-aiff`, `audio/aac`, `audio/ogg`, `audio/vorbis`, `audio/flac`, `audio/x-flac` |
 | **Auto-converted** | Other accepted audio shares are converted to 16 kHz mono WAV when Android can decode them |
 
 Microsoft accepts the WAV MIME types above, but the app re-encodes them before
-upload. Share intake accepts supported audio extensions (`aac`, `aif`, `aiff`, `amr`,
+upload. Ogg files with Vorbis audio are converted for Microsoft. Share intake accepts supported audio extensions (`aac`, `aif`, `aiff`, `amr`,
 `flac`, `m4a`, `mp3`, `mp4`, `oga`, `ogg`, `opus`, `wav`, `wave`, `webm`); conversion
 still depends on the device's decoder support.
 

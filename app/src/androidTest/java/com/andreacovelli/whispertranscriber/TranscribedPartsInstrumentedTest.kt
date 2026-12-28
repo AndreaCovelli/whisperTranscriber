@@ -63,6 +63,7 @@ class TranscribedPartsInstrumentedTest {
             { retry(it, diarization = true) },
             { retry(it, hints = TranscriptionHints("it", listOf("Kotlin"))) },
             { retry(it, hints = TranscriptionHints("en", listOf("Room"))) },
+            { retry(it, hints = TranscriptionHints("en", listOf("Kotlin"), cleanTranscript = true)) },
         )
         changes.forEachIndexed { index, retryWithChange ->
             val jobId = jobWithSavedParts()

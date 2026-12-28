@@ -1,5 +1,7 @@
 package com.andreacovelli.whispertranscriber
 
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,6 +102,35 @@ class AudioChunkPreparationInstrumentedTest {
             assertEquals(microsoftInput.file, microsoftInput.tempFileToClean)
         } finally {
             prepared?.tempFileToClean?.let(preparer::deleteTemporaryFile)
+            source.delete()
+        }
+    }
+
+    @Test
+    fun prepare_uploadsOggOpusToMicrosoftWithoutConverting() = runBlocking {
+        val source = File.createTempFile("opus_source_", ".ogg", context.cacheDir)
+        try {
+            writeEncodedAudio(
+                file = source,
+                pcm16 = generateSteppedSine(48_000, 1, doubleArrayOf(0.4, 0.8)),
+                mimeType = MediaFormat.MIMETYPE_AUDIO_OPUS,
+                muxerFormat = MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG,
+                sampleRate = 48_000,
+                channelCount = 1,
+            )
+
+            val prepared = preparer.prepare(
+                jobId = 7,
+                uri = Uri.fromFile(source),
+                inputMimeType = "audio/opus",
+                usingMicrosoftSpeech = true,
+                listener = NoOpPreparationListener,
+            ) as PreparedAudioInput.MicrosoftSpeech
+
+            assertEquals(source, prepared.file)
+            assertEquals("audio/ogg", prepared.mimeType)
+            assertNull(prepared.tempFileToClean)
+        } finally {
             source.delete()
         }
     }

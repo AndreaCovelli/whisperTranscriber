@@ -132,6 +132,7 @@ class TranscriptionQueueService @Inject constructor(
                 speakerDiarizationEnabled = speakerDiarizationEnabled,
                 languageHint = hints.languageCode,
                 vocabulary = encodeVocabulary(hints.vocabulary),
+                cleanTranscriptEnabled = hints.cleanTranscript,
                 status = JOB_STATUS_QUEUED,
                 progress = 0f,
                 isRunning = false,

@@ -46,6 +46,7 @@ data class SettingsUiState(
     val speakerDiarizationEnabled: Boolean = false,
     val transcriptionLanguage: String = "",
     val transcriptionVocabulary: String = "",
+    val cleanTranscriptEnabled: Boolean = false,
     val summaryStyle: SummaryStyle = SummaryStyle.AUTOMATIC,
     val summaryCustomPrompt: String = "",
 )
@@ -59,6 +60,7 @@ sealed interface SettingsMsg {
     data class SetSpeakerDiarization(val enabled: Boolean) : SettingsMsg
     data class SetTranscriptionLanguage(val languageCode: String) : SettingsMsg
     data class SetTranscriptionVocabulary(val vocabulary: String) : SettingsMsg
+    data class SetCleanTranscript(val enabled: Boolean) : SettingsMsg
     data class SetSummaryStyle(val style: SummaryStyle) : SettingsMsg
     data class SetSummaryCustomPrompt(val prompt: String) : SettingsMsg
     data class SetMicrosoftSpeechRegion(val region: String) : SettingsMsg
@@ -112,6 +114,8 @@ internal object SettingsReducer {
 
         is SettingsMsg.SetTranscriptionVocabulary -> state.copy(transcriptionVocabulary = msg.vocabulary.trim())
 
+        is SettingsMsg.SetCleanTranscript -> state.copy(cleanTranscriptEnabled = msg.enabled)
+
         is SettingsMsg.SetSummaryStyle -> state.copy(summaryStyle = msg.style)
 
         is SettingsMsg.SetSummaryCustomPrompt -> state.copy(
@@ -135,6 +139,7 @@ internal object SettingsReducer {
             speakerDiarizationEnabled = msg.settings.speakerDiarizationEnabled,
             transcriptionLanguage = msg.settings.languageHint,
             transcriptionVocabulary = msg.settings.vocabulary,
+            cleanTranscriptEnabled = msg.settings.cleanTranscriptEnabled,
         )
 
         is SettingsMsg.SummarizationSettingsLoaded -> state.copy(

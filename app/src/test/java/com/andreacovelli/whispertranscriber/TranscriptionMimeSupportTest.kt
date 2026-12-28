@@ -3,6 +3,7 @@ package com.andreacovelli.whispertranscriber
 import com.andreacovelli.whispertranscriber.transcription.TranscriptionMimeSupport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TranscriptionMimeSupportTest {
@@ -94,4 +95,40 @@ class TranscriptionMimeSupportTest {
         assertEquals("audio/mpeg", TranscriptionMimeSupport.resolveUploadMimeType("audio/mpeg", id3Header))
         assertEquals("audio/mpeg", TranscriptionMimeSupport.resolveUploadMimeType("audio/mpeg", ByteArray(0)))
     }
+
+    @Test
+    fun nativeUploadMimeType_sendsOggToMicrosoftOnlyWithOpusAudio() {
+        listOf("audio/ogg", "audio/opus", "audio/vorbis").forEach { mimeType ->
+            assertEquals("audio/ogg", nativeForMicrosoft(mimeType, oggHeader("OpusHead")))
+            assertNull(nativeForMicrosoft(mimeType, oggHeader("\u0001vorbis")))
+        }
+        assertNull(nativeForMicrosoft("audio/ogg", oggHeader("OpusHead").copyOf(20)))
+    }
+
+    @Test
+    fun nativeUploadMimeType_convertsWavAndUnsupportedTypesForMicrosoft() {
+        assertEquals("audio/mpeg", nativeForMicrosoft("audio/mpeg", ByteArray(0)))
+        assertNull(nativeForMicrosoft("audio/wav", ByteArray(0)))
+        assertNull(nativeForMicrosoft("audio/mp4", ByteArray(0)))
+        assertNull(nativeForMicrosoft(null, ByteArray(0)))
+    }
+
+    @Test
+    fun nativeUploadMimeType_keepsSupportedTypesForGemini() {
+        val header = oggHeader("OpusHead")
+
+        assertEquals("audio/ogg", TranscriptionMimeSupport.nativeUploadMimeType("audio/ogg", header, false))
+        assertEquals("audio/wav", TranscriptionMimeSupport.nativeUploadMimeType("audio/wav", ByteArray(0), false))
+        assertNull(TranscriptionMimeSupport.nativeUploadMimeType("audio/mp4", ByteArray(0), false))
+    }
+
+    private fun nativeForMicrosoft(mimeType: String?, header: ByteArray): String? =
+        TranscriptionMimeSupport.nativeUploadMimeType(mimeType, header, usingMicrosoftSpeech = true)
+
+    /** The start of a first Ogg page whose single segment holds [identification]. */
+    private fun oggHeader(identification: String): ByteArray = (
+        "OggS".toByteArray(Charsets.US_ASCII) + ByteArray(22) + byteArrayOf(1, 19) +
+            identification.toByteArray(Charsets.US_ASCII) + ByteArray(8)
+        )
+        .copyOf(TranscriptionMimeSupport.CONTAINER_SIGNATURE_BYTES)
 }

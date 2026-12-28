@@ -79,6 +79,7 @@ data class TranscriptionJob(
     // Normalized hints captured when the job was queued or retried; see TranscriptionHints.
     val languageHint: String = "",
     val vocabulary: String = "",
+    val cleanTranscriptEnabled: Boolean = false,
     val historyId: Int? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val finishedAt: Long = 0,

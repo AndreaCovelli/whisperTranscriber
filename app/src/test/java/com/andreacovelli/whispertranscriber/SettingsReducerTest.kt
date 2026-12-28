@@ -25,6 +25,7 @@ class SettingsReducerTest {
                     speakerDiarizationEnabled = true,
                     languageHint = "it",
                     vocabulary = "Covelli",
+                    cleanTranscriptEnabled = true,
                 ),
             ),
             SettingsMsg.SummarizationSettingsLoaded(
@@ -42,6 +43,7 @@ class SettingsReducerTest {
         assertTrue(state.speakerDiarizationEnabled)
         assertEquals("it", state.transcriptionLanguage)
         assertEquals("Covelli", state.transcriptionVocabulary)
+        assertTrue(state.cleanTranscriptEnabled)
         assertEquals(TranscriptionProvider.GEMINI_PRO, state.summarizerProvider)
         assertEquals("summary-model", state.summarizerCustomGeminiModelName)
         assertEquals(SummaryStyle.MEETING_MINUTES, state.summaryStyle)

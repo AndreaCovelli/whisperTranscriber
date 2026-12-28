@@ -424,7 +424,10 @@ internal fun buildMicrosoftSpeechDefinition(
         "enhancedMode",
         JSONObject()
             .put("enabled", true)
-            .put("model", modelName),
+            .put("model", modelName)
+            .apply {
+                if (hints.cleanTranscript) put("modelOptions", JSONObject().put("transcribeStyle", "clean"))
+            },
     )
     .apply {
         if (speakerDiarizationEnabled) put("diarization", JSONObject().put("enabled", true))

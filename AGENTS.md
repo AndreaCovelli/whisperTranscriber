@@ -78,7 +78,7 @@ The app uses:
 - The project requires JDK 21 through `kotlin.jvmToolchain(21)`. `mise.toml` pins the exact
   version for CI and local builds, and Gradle never downloads one.
 - The app currently has `minSdk = 34`, `targetSdk = 36`, and `compileSdk` 37.1.
-- The current Room database schema version is 21.
+- The current Room database schema version is 22.
 - Android instrumentation work needs an installed Android SDK and the appropriate
   emulator system image.
 - On Windows, Android Studio's bundled JBR is commonly located at:

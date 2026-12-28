@@ -67,10 +67,12 @@ data class TranscriptionQueueSettings(
     val languageHint: String = "",
     /** Names and terms as entered by the user; see [parseVocabulary]. */
     val vocabulary: String = "",
+    val cleanTranscriptEnabled: Boolean = false,
 ) {
     fun hints(): TranscriptionHints = TranscriptionHints(
         languageCode = normalizeTranscriptionLanguage(languageHint),
         vocabulary = parseVocabulary(vocabulary),
+        cleanTranscript = cleanTranscriptEnabled,
     )
 }
 
@@ -123,6 +125,7 @@ class ApiKeyManager @Inject constructor(
         private val SPEAKER_DIARIZATION_ENABLED = booleanPreferencesKey("speaker_diarization_enabled")
         private val TRANSCRIPTION_LANGUAGE = stringPreferencesKey("transcription_language")
         private val TRANSCRIPTION_VOCABULARY = stringPreferencesKey("transcription_vocabulary")
+        private val CLEAN_TRANSCRIPT_ENABLED = booleanPreferencesKey("clean_transcript_enabled")
         private val SUMMARY_STYLE = stringPreferencesKey("summary_style")
         private val SUMMARY_CUSTOM_PROMPT = stringPreferencesKey("summary_custom_prompt")
     }
@@ -164,6 +167,10 @@ class ApiKeyManager @Inject constructor(
         store.edit { prefs ->
             if (trimmed.isEmpty()) prefs.remove(TRANSCRIPTION_VOCABULARY) else prefs[TRANSCRIPTION_VOCABULARY] = trimmed
         }
+    }
+
+    suspend fun saveCleanTranscript(enabled: Boolean) {
+        store.edit { it[CLEAN_TRANSCRIPT_ENABLED] = enabled }
     }
 
     suspend fun saveSummaryStyle(style: SummaryStyle) {
@@ -354,6 +361,7 @@ class ApiKeyManager @Inject constructor(
             speakerDiarizationEnabled = prefs[SPEAKER_DIARIZATION_ENABLED] ?: false,
             languageHint = normalizeTranscriptionLanguage(prefs[TRANSCRIPTION_LANGUAGE]),
             vocabulary = prefs[TRANSCRIPTION_VOCABULARY].orEmpty(),
+            cleanTranscriptEnabled = prefs[CLEAN_TRANSCRIPT_ENABLED] ?: false,
         )
     }.distinctUntilChanged()
 

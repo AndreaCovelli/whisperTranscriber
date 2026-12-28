@@ -26,6 +26,8 @@
     <string name="summarize_again">Summarize again</string>
     <string name="settings_speaker_diarization">Speaker Diarization</string>
     <string name="settings_speaker_diarization_body">Label speakers in transcriptions when the provider can distinguish them</string>
+    <string name="settings_clean_transcript">Clean Transcript</string>
+    <string name="settings_clean_transcript_body">Leave out filler words and, where possible, false starts</string>
     <string name="settings_transcription_hints_title">Language and Vocabulary</string>
     <string name="settings_transcription_language_label">Recording language</string>
     <string name="settings_transcription_language_automatic">Detect automatically</string>
