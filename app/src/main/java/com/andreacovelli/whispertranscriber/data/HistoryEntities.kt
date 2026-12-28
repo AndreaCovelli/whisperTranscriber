@@ -47,7 +47,6 @@ data class TranscriptionJob(
     val stagedFilePath: String? = null,
     val providerName: String = "MICROSOFT_MAI_TRANSCRIBE",
     val requestedModel: String? = null,
-    val executionBackend: String = "WORK_MANAGER",
     val summarizeAfterTranscription: Boolean = false,
     val notifyResult: Boolean = false,
     val queuedSummarizerProviderName: String = "",

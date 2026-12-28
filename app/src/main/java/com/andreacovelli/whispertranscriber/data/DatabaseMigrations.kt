@@ -282,6 +282,13 @@ private val MIGRATION_19_20 = object : Migration(19, 20) {
     }
 }
 
+private val MIGRATION_20_21 = object : Migration(20, 21) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // One scheduler job now runs every file, so rows no longer record which backend runs them.
+        db.execSQL("ALTER TABLE active_jobs DROP COLUMN executionBackend")
+    }
+}
+
 internal val DATABASE_MIGRATIONS = arrayOf(
     MIGRATION_1_2,
     MIGRATION_2_3,
@@ -302,4 +309,5 @@ internal val DATABASE_MIGRATIONS = arrayOf(
     MIGRATION_17_18,
     MIGRATION_18_19,
     MIGRATION_19_20,
+    MIGRATION_20_21,
 )

@@ -177,10 +177,11 @@ class MainViewModel @Inject constructor(
                 audioRecorder.outcomes.collect(::handleRecordingOutcome)
             }
         }
+    }
 
-        viewModelScope.launch {
-            queueService.resumePendingQueue()
-        }
+    /** Starts a queue that Android refused to run earlier; it accepts the job while the app is visible. */
+    fun resumePendingQueue() {
+        viewModelScope.launch { queueService.resumePendingQueue() }
     }
 
     fun dispatch(msg: MainMsg) {
@@ -302,11 +303,10 @@ class MainViewModel @Inject constructor(
     }
 
     private fun requestSummary(jobId: Int, style: SummaryStyle?) {
-        val displayName = _uiState.value.jobs.firstOrNull { it.id == jobId }?.displayName.orEmpty()
         viewModelScope.launch {
             val summarizationSettings = settings.getSummarizationSettings()
                 .let { current -> style?.let { current.copy(style = it) } ?: current }
-            val workId = summaryScheduler.enqueue(jobId, displayName, summarizationSettings)
+            val workId = summaryScheduler.enqueue(jobId, summarizationSettings)
             summaryScheduler.statusMessages(workId).collect { statusMessage ->
                 statusMessage?.let { reduce(MainMsg.StatusChanged(it)) }
             }

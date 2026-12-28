@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -53,12 +52,7 @@ internal object SharedAudioIntentHandler {
         return when (intent.action) {
             Intent.ACTION_SEND -> {
                 val single = intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-                    ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                    }
+                    ?: intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 listOfNotNull(single)
             }
 
@@ -66,12 +60,8 @@ internal object SharedAudioIntentHandler {
                 val clipUris = intent.clipData?.let { clip ->
                     (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
                 }.orEmpty()
-                val extraUris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val extraUris =
                     intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
-                }
                 (clipUris + extraUris).distinct()
             }
 
@@ -231,6 +221,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        mainViewModel.resumePendingQueue()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(PENDING_NOTIFICATION_INTENT, pendingEnableBackgroundShareSummaryNotifications)
         super.onSaveInstanceState(outState)
@@ -269,7 +264,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun maybeRequestNotificationPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
@@ -286,7 +280,6 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         ) {

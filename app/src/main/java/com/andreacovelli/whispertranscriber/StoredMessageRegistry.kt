@@ -96,6 +96,7 @@ internal object StoredMessageRegistry {
         "summarizer_model_not_specified" to R.string.summarizer_model_not_specified,
         "transcription_audio_access_denied" to R.string.transcription_audio_access_denied,
         "transcription_audio_processing_failed" to R.string.transcription_audio_processing_failed,
+        "transcription_decoder_failed" to R.string.transcription_decoder_failed,
         "transcription_failed_unexpected" to R.string.transcription_failed_unexpected,
         "transcription_foreground_denied_reopen" to R.string.transcription_foreground_denied_reopen,
         "transcription_foreground_denied_switching_backend" to

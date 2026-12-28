@@ -56,7 +56,6 @@ import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.history.suggestedTextExportFileName
-import com.andreacovelli.whispertranscriber.recording.requiredRecordingPermissions
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_RETRY_SCHEDULED
 import com.andreacovelli.whispertranscriber.ui.asString
@@ -93,18 +92,12 @@ fun MainScreen(viewModel: MainViewModel, onNavigateToHistory: () -> Unit, onNavi
     val canRecord = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
     }
-    val recordingPermissions = remember { requiredRecordingPermissions() }
     val recordingPermissionLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-            val deniedMessage = when {
-                results[Manifest.permission.RECORD_AUDIO] == false -> R.string.recording_microphone_permission_denied
-                results.containsValue(false) -> R.string.recording_storage_permission_denied
-                else -> null
-            }
-            if (deniedMessage == null) {
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
                 viewModel.dispatch(MainMsg.StartRecording)
             } else {
-                Toast.makeText(context, deniedMessage, Toast.LENGTH_LONG).show()
+                Toast.makeText(context, R.string.recording_microphone_permission_denied, Toast.LENGTH_LONG).show()
             }
         }
 
@@ -133,13 +126,12 @@ fun MainScreen(viewModel: MainViewModel, onNavigateToHistory: () -> Unit, onNavi
                 recording = uiState.recording,
                 canRecord = canRecord,
                 onRecord = {
-                    val granted = recordingPermissions.all { permission ->
-                        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-                    }
+                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
                     if (granted) {
                         viewModel.dispatch(MainMsg.StartRecording)
                     } else {
-                        recordingPermissionLauncher.launch(recordingPermissions)
+                        recordingPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 },
                 onStopRecording = { viewModel.dispatch(MainMsg.StopRecording) },

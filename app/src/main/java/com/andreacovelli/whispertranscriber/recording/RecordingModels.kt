@@ -1,8 +1,6 @@
 package com.andreacovelli.whispertranscriber.recording
 
-import android.Manifest
 import android.net.Uri
-import android.os.Build
 import androidx.annotation.StringRes
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.queue.MAX_SHARED_FILE_BYTES
@@ -47,11 +45,3 @@ internal fun recordingFileName(label: String, startedAtMillis: Long, zone: ZoneI
     val timestamp = recordingTimestampFormat.format(Instant.ofEpochMilli(startedAtMillis).atZone(zone))
     return "$label $timestamp.$RECORDING_FILE_EXTENSION"
 }
-
-/** Shared storage needs a write permission only before scoped storage (Android 10). */
-internal fun requiredRecordingPermissions(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> =
-    if (sdkInt < Build.VERSION_CODES.Q) {
-        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-    } else {
-        arrayOf(Manifest.permission.RECORD_AUDIO)
-    }

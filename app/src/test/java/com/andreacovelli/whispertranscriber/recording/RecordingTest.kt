@@ -1,7 +1,5 @@
 package com.andreacovelli.whispertranscriber.recording
 
-import android.Manifest
-import android.os.Build
 import com.andreacovelli.whispertranscriber.queue.MAX_SHARED_FILE_BYTES
 import com.andreacovelli.whispertranscriber.queue.requireAcceptedSharedAudio
 import com.andreacovelli.whispertranscriber.ui.components.formatRecordingElapsed
@@ -9,7 +7,6 @@ import com.andreacovelli.whispertranscriber.ui.main.MainMsg
 import com.andreacovelli.whispertranscriber.ui.main.MainReducer
 import com.andreacovelli.whispertranscriber.ui.main.MainUiState
 import java.time.ZoneOffset
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,18 +35,6 @@ class RecordingTest {
 
         assertTrue(MAX_RECORDING_BYTES < MAX_SHARED_FILE_BYTES)
         assertTrue(maxSeconds < geminiLimitSeconds)
-    }
-
-    @Test
-    fun requiredPermissions_addStorageOnlyBeforeScopedStorage() {
-        assertArrayEquals(
-            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.WRITE_EXTERNAL_STORAGE),
-            requiredRecordingPermissions(Build.VERSION_CODES.P),
-        )
-        assertArrayEquals(
-            arrayOf(Manifest.permission.RECORD_AUDIO),
-            requiredRecordingPermissions(Build.VERSION_CODES.Q),
-        )
     }
 
     @Test

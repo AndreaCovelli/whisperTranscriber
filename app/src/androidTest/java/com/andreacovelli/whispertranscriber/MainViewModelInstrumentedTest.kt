@@ -41,7 +41,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -165,7 +164,6 @@ class MainViewModelInstrumentedTest {
     fun cancelJob_marksTheJobCancelledAndKeepsItsAudioForRetry() = runBlocking {
         val audio = stagedAudio()
         val queued = insertJob(JOB_STATUS_QUEUED, stagedFile = audio)
-        fixture.scheduler.active += queued
 
         dispatch(MainMsg.CancelJob(queued))
 
@@ -174,9 +172,6 @@ class MainViewModelInstrumentedTest {
         assertEquals(UserMessage(R.string.job_cancelled_error), job.error)
         assertTrue(job.canRetry)
         assertTrue(audio.isFile)
-        // The service cancels scheduling after writing CANCELLED, so the state above can arrive first.
-        withTimeout(TIMEOUT_MILLIS) { fixture.scheduler.cancelled.first { queued in it } }
-        assertFalse(queued in fixture.scheduler.active)
     }
 
     @Test
@@ -223,7 +218,7 @@ class MainViewModelInstrumentedTest {
 
         val request = withTimeout(TIMEOUT_MILLIS) { summaries.enqueued.first { it.isNotEmpty() } }.single()
         val expectedSettings = SummarizationSettings(TranscriptionProvider.GEMINI_CUSTOM, "gemini-test-model")
-        assertEquals(SummaryRequest(jobId, "meeting.wav", expectedSettings), request)
+        assertEquals(SummaryRequest(jobId, expectedSettings), request)
         summaries.result.complete(UserMessage(R.string.summarization_status_generated))
         awaitState { it.status == UserMessage(R.string.summarization_status_generated) }
     }
@@ -353,7 +348,7 @@ class MainViewModelInstrumentedTest {
     }
 }
 
-private data class SummaryRequest(val jobId: Int, val displayName: String, val settings: SummarizationSettings)
+private data class SummaryRequest(val jobId: Int, val settings: SummarizationSettings)
 
 /** Records summary requests; a test completes [result] to finish the enqueued work. */
 private class FakeSummaryScheduler : SummaryScheduler {
@@ -361,8 +356,8 @@ private class FakeSummaryScheduler : SummaryScheduler {
     val cancelled: MutableList<Int> = Collections.synchronizedList(mutableListOf())
     val result = CompletableDeferred<UserMessage?>()
 
-    override suspend fun enqueue(jobId: Int, displayName: String, settings: SummarizationSettings): UUID {
-        enqueued.value += SummaryRequest(jobId, displayName, settings)
+    override suspend fun enqueue(jobId: Int, settings: SummarizationSettings): UUID {
+        enqueued.value += SummaryRequest(jobId, settings)
         return UUID.randomUUID()
     }
 

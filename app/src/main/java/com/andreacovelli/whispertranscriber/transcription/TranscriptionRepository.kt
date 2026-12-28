@@ -120,12 +120,9 @@ class TranscriptionRepository @Inject constructor(
     suspend fun updateStatus(id: Int, ownerId: String, status: UserMessage): Boolean =
         jobDao.updateStatus(id, ownerId, StoredMessages.encode(status)) > 0
 
-    suspend fun updateExecutionBackend(id: Int, executionBackend: String) {
-        jobDao.updateExecutionBackend(id, executionBackend)
-    }
-
-    suspend fun failUnstartedJob(id: Int, message: UserMessage): Boolean =
-        jobDao.failUnstartedJob(id, StoredMessages.encode(message), System.currentTimeMillis()) > 0
+    /** Ends a waiting or running job whose attempt failed without recording a result. */
+    suspend fun failUnfinishedJob(id: Int, message: UserMessage): Boolean =
+        jobDao.failUnfinishedJob(id, StoredMessages.encode(message), System.currentTimeMillis()) > 0
 
     suspend fun clearStagedFilePath(id: Int, ownerId: String): Boolean = jobDao.clearStagedFilePath(id, ownerId) > 0
 
@@ -177,9 +174,12 @@ class TranscriptionRepository @Inject constructor(
 
     suspend fun getTranscriptForJob(jobId: Int): String = historyDao.getByJobId(jobId)?.text.orEmpty()
 
-    suspend fun getOldestQueuedJob(): TranscriptionJob? = jobDao.getOldestQueuedJob()
+    /** The next file to transcribe: queued, or waiting for an automatic retry. */
+    suspend fun getOldestWaitingJob(): TranscriptionJob? = jobDao.getOldestWaitingJob()
 
-    suspend fun countBlockingJobs(): Int = jobDao.countBlockingJobs()
+    /** [jobId] if it still needs an attempt, else null. */
+    suspend fun getWaitingJob(jobId: Int): TranscriptionJob? =
+        jobDao.getJobById(jobId)?.takeIf { it.status == JOB_STATUS_QUEUED || it.status == JOB_STATUS_RETRY_SCHEDULED }
 
     suspend fun claimJobForExecution(jobId: Int, ownerId: String, status: UserMessage): TranscriptionJob? =
         db.withTransaction {
@@ -194,7 +194,6 @@ class TranscriptionRepository @Inject constructor(
         jobId: Int,
         providerName: String,
         requestedModel: String?,
-        executionBackend: String,
         summarizeAfterTranscription: Boolean,
         notifyResult: Boolean,
         queuedSummarizerProviderName: String,
@@ -219,7 +218,6 @@ class TranscriptionRepository @Inject constructor(
             jobId = jobId,
             providerName = providerName,
             requestedModel = requestedModel,
-            executionBackend = executionBackend,
             summarizeAfterTranscription = summarizeAfterTranscription,
             notifyResult = notifyResult,
             queuedSummarizerProviderName = queuedSummarizerProviderName,

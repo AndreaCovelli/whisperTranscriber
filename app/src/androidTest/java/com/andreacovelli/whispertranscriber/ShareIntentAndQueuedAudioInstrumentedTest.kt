@@ -81,8 +81,9 @@ class ShareIntentAndQueuedAudioInstrumentedTest {
 
     @Test
     fun mainActivity_isConfiguredAsSingleTask() {
-        val activityInfo = context.packageManager.getActivityInfoCompat(
+        val activityInfo = context.packageManager.getActivityInfo(
             ComponentName(context, MainActivity::class.java),
+            PackageManager.ComponentInfoFlags.of(0),
         )
 
         assertEquals(ActivityInfo.LAUNCH_SINGLE_TASK, activityInfo.launchMode)
@@ -193,12 +194,4 @@ class ShareIntentAndQueuedAudioInstrumentedTest {
             recent.delete()
         }
     }
-
-    private fun PackageManager.getActivityInfoCompat(componentName: ComponentName): ActivityInfo =
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            getActivityInfo(componentName, PackageManager.ComponentInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            getActivityInfo(componentName, 0)
-        }
 }

@@ -8,7 +8,6 @@ import com.andreacovelli.whispertranscriber.data.HistoryJobCleanup
 import com.andreacovelli.whispertranscriber.data.RoomHistoryRepository
 import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
-import com.andreacovelli.whispertranscriber.queue.JobExecutionBackend
 import com.andreacovelli.whispertranscriber.queue.QueueExecutionCoordinator
 import com.andreacovelli.whispertranscriber.queue.RetryResult
 import com.andreacovelli.whispertranscriber.settings.TranscriptionProvider
@@ -250,7 +249,7 @@ class TranscriptionRepositoryInstrumentedTest {
     }
 
     @Test
-    fun markRetryScheduled_keepsRetryStateBlockingSequentialQueue() = runBlocking {
+    fun markRetryScheduled_keepsTheFileNextInTheQueue() = runBlocking {
         val jobId = repository.addJob(
             TranscriptionJob(
                 uri = "content://test/retry.wav",
@@ -269,7 +268,7 @@ class TranscriptionRepositoryInstrumentedTest {
         assertEquals(JOB_STATUS_RETRY_SCHEDULED, updatedJob?.status)
         assertFalse(updatedJob?.isRunning ?: true)
         assertEquals(1, updatedJob?.retryCount)
-        assertEquals(1, repository.countBlockingJobs())
+        assertEquals(jobId, repository.getOldestWaitingJob()?.id)
     }
 
     @Test
@@ -317,7 +316,7 @@ class TranscriptionRepositoryInstrumentedTest {
         assertFalse(retryScheduledJob?.isRunning ?: true)
         assertEquals(JOB_STATUS_QUEUED, untouchedQueuedJob?.status)
         assertFalse(untouchedQueuedJob?.isRunning ?: true)
-        assertEquals(0, repository.countBlockingJobs())
+        assertEquals(staleJobId, repository.getOldestWaitingJob()?.id)
         assertNotNull(repository.claimJobForExecution(staleJobId, "new-owner-1", UserMessage.verbatim("Starting...")))
         assertNull(
             repository.claimJobForExecution(retryScheduledJobId, "new-owner-2", UserMessage.verbatim("Starting...")),
@@ -461,7 +460,7 @@ class TranscriptionRepositoryInstrumentedTest {
 
     private suspend fun retryWithMicrosoft(jobId: Int): RetryResult = repository.retryJob(
         jobId, TranscriptionProvider.MICROSOFT_MAI_TRANSCRIBE.name,
-        TranscriptionProvider.MICROSOFT_MAI_TRANSCRIBE.modelName, JobExecutionBackend.WORK_MANAGER.name,
+        TranscriptionProvider.MICROSOFT_MAI_TRANSCRIBE.modelName,
         false, false, "", "", speakerDiarizationEnabled = true,
         hints = TranscriptionHints("it", listOf("Covelli", "Kotlin")),
     )

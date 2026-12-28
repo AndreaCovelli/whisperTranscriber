@@ -116,7 +116,6 @@
     <string name="transcription_status_part_message">Part %1$d of %2$d · %3$s</string>
     <string name="transcription_part_marker">[Part %1$d of %2$d]</string>
     <string name="transcription_status_diarization_fallback">Speaker diarization failed for this recording. Transcribing without speaker labels…</string>
-    <string name="transcription_retry_notification_title">Retry scheduled: %1$s</string>
     <string name="transcription_retry_notification_body">Temporary issue. Automatic retry scheduled.\n\n%1$s</string>
     <string name="main_clear_completed">Clear completed</string>
     <string name="main_copied_transcript">Copied transcript</string>
@@ -247,6 +246,7 @@
     <string name="transcription_audio_processing_failed">The audio could not be processed. Please share it again.</string>
     <string name="transcription_audio_access_denied">The audio could no longer be read. Please share it again.</string>
     <string name="transcription_storage_failed">The transcription could not be saved. Please try again.</string>
+    <string name="transcription_decoder_failed">The audio decoder stopped working.</string>
     <string name="transcription_failed_unexpected">Transcription failed unexpectedly. Please try again.</string>
     <string name="queue_capacity_exceeded">The transcription queue can contain at most %1$s.</string>
     <plurals name="unfinished_job_count">
@@ -322,13 +322,11 @@
     <!-- In-app recording -->
     <string name="recording_file_label">Recording</string>
     <string name="recording_saved_to_recordings">Recording saved to Recordings/WhisperTranscriber.</string>
-    <string name="recording_saved_to_music">Recording saved to Music/WhisperTranscriber.</string>
     <string name="recording_discarded">Recording discarded.</string>
     <string name="recording_start_failed">Could not start recording. Another app may be using the microphone.</string>
     <string name="recording_finish_failed">The recording could not be finished. It may have been too short.</string>
     <string name="recording_save_failed">Could not save the recording to this device.</string>
     <string name="recording_microphone_permission_denied">Allow microphone access to record audio.</string>
-    <string name="recording_storage_permission_denied">Allow storage access to save recordings on this device.</string>
 
     <!-- Audio conversion -->
     <string name="conversion_no_decoder">No decoder supports the selected audio format.</string>

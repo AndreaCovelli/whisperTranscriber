@@ -3,7 +3,6 @@ package com.andreacovelli.whispertranscriber.recording
 import android.content.Context
 import android.database.SQLException
 import android.media.MediaRecorder
-import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.andreacovelli.whispertranscriber.AudioRecordingService
@@ -86,7 +85,7 @@ class AudioRecordingController @Inject constructor(
         // Only one recording runs at a time, so anything left here was cut off when the process died.
         directory.listFiles()?.forEach(File::delete)
         val file = File(directory, "$RECORDING_FILE_PREFIX$startedAtMillis.$RECORDING_FILE_EXTENSION")
-        val recorder = newMediaRecorder()
+        val recorder = MediaRecorder(context)
         try {
             recorder.configure(file)
             recorder.prepare()
@@ -118,13 +117,6 @@ class AudioRecordingController @Inject constructor(
         file.delete()
         abortStart()
         return false
-    }
-
-    private fun newMediaRecorder(): MediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        MediaRecorder(context)
-    } else {
-        @Suppress("DEPRECATION")
-        MediaRecorder()
     }
 
     private fun MediaRecorder.configure(file: File) {
@@ -174,7 +166,7 @@ class AudioRecordingController @Inject constructor(
 
     private suspend fun save(session: Session): RecordingOutcome = try {
         val uri = library.publish(session.file, session.displayName)
-        RecordingOutcome.Saved(uri, library.savedLocationMessage)
+        RecordingOutcome.Saved(uri, R.string.recording_saved_to_recordings)
     } catch (_: IOException) {
         saveFailed()
     } catch (_: SecurityException) {

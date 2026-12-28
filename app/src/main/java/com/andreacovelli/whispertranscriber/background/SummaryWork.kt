@@ -1,14 +1,11 @@
 package com.andreacovelli.whispertranscriber.background
 
 import android.content.Context
-import android.content.pm.ServiceInfo
-import android.os.Build
 import androidx.hilt.work.HiltWorker
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
-import androidx.work.ForegroundInfo
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
@@ -18,7 +15,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.await
 import androidx.work.workDataOf
-import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.StoredMessages
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.services.SummarizationResult
@@ -43,32 +39,13 @@ class SummaryWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted workerParams: WorkerParameters,
     private val summarizationService: SummarizationService,
-    private val backgroundShareNotifier: BackgroundShareNotifier,
 ) : CoroutineWorker(appContext, workerParams) {
-
-    // Only used when expedited work runs as a foreground service before Android 12.
-    override suspend fun getForegroundInfo(): ForegroundInfo {
-        val jobId = inputData.getInt(JOB_ID_INPUT, -1)
-        val notification = backgroundShareNotifier.buildProcessingNotification(
-            jobId = jobId,
-            displayName = inputData.getString(DISPLAY_NAME_INPUT).orEmpty(),
-            message = UserMessage(R.string.transcription_notification_summarizing),
-        )
-        val notificationId = summaryNotificationId(jobId)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            ForegroundInfo(notificationId, notification)
-        }
-    }
-
     override suspend fun doWork(): Result = runSummaryWork(inputData) { jobId, settings ->
         summarizationService.summarize(jobId = jobId, settings = settings)
     }
 
     internal companion object {
         const val JOB_ID_INPUT = "summary_job_id"
-        const val DISPLAY_NAME_INPUT = "summary_display_name"
         const val PROVIDER_INPUT = "summary_provider"
         const val CUSTOM_MODEL_INPUT = "summary_custom_model"
         const val STYLE_INPUT = "summary_style"
@@ -77,9 +54,8 @@ class SummaryWorker @AssistedInject constructor(
     }
 }
 
-internal fun summaryWorkInput(jobId: Int, displayName: String, settings: SummarizationSettings): Data = workDataOf(
+internal fun summaryWorkInput(jobId: Int, settings: SummarizationSettings): Data = workDataOf(
     SummaryWorker.JOB_ID_INPUT to jobId,
-    SummaryWorker.DISPLAY_NAME_INPUT to displayName,
     SummaryWorker.PROVIDER_INPUT to settings.provider.name,
     SummaryWorker.CUSTOM_MODEL_INPUT to settings.customModelName,
     SummaryWorker.STYLE_INPUT to settings.style.name,
@@ -109,20 +85,10 @@ internal suspend fun runSummaryWork(
     )
 }
 
-/**
- * Foreground notification ID for one job's summary, so concurrent summaries before Android 12 do not
- * replace each other. Negative IDs stay clear of the transcription worker (1001), the legacy cleanup
- * range, and the job service's 200_000 + jobId notifications.
- */
-internal fun summaryNotificationId(jobId: Int): Int {
-    require(jobId >= 0) { "Transcription job id must be non-negative" }
-    return -1 - jobId
-}
-
 /** Schedules user-requested summaries; [SummaryWorkScheduler] runs them through WorkManager. */
 interface SummaryScheduler {
     /** Returns the id of the new work, or of the pending work already summarizing this job. */
-    suspend fun enqueue(jobId: Int, displayName: String, settings: SummarizationSettings): UUID
+    suspend fun enqueue(jobId: Int, settings: SummarizationSettings): UUID
 
     /** Emits the status message (null when there is none) once the summary work finishes, then completes. */
     fun statusMessages(workId: UUID): Flow<UserMessage?>
@@ -137,9 +103,9 @@ class SummaryWorkScheduler @Inject constructor(
     private val workManager: WorkManager,
     private val summarizationService: SummarizationService,
 ) : SummaryScheduler {
-    override suspend fun enqueue(jobId: Int, displayName: String, settings: SummarizationSettings): UUID {
+    override suspend fun enqueue(jobId: Int, settings: SummarizationSettings): UUID {
         val request = OneTimeWorkRequestBuilder<SummaryWorker>()
-            .setInputData(summaryWorkInput(jobId, displayName, settings))
+            .setInputData(summaryWorkInput(jobId, settings))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()

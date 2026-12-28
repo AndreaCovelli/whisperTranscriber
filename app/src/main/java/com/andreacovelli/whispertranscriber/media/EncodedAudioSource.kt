@@ -6,9 +6,7 @@ import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
-import android.os.Build
 import androidx.annotation.OptIn
-import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.DefaultExtractorInput
 import androidx.media3.extractor.Extractor
@@ -37,7 +35,6 @@ internal interface EncodedAudioSource {
     val durationUs: Long
 
     /** Size of the current access unit in bytes, or -1 at the end of the stream. */
-    @get:RequiresApi(Build.VERSION_CODES.P)
     val sampleSize: Long
 
     /** Presentation time of the current access unit in microseconds, or -1 at the end of the stream. */
@@ -237,7 +234,6 @@ internal object EncodedAudioSources {
         override val durationUs: Long =
             if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else -1L
 
-        @get:RequiresApi(Build.VERSION_CODES.P)
         override val sampleSize: Long get() = extractor.sampleSize
         override val sampleTime: Long get() = extractor.sampleTime
 

@@ -28,7 +28,8 @@ The app uses:
   `dispatch`, pure reducers compute the next state, and the ViewModel runs side effects.
 - Hilt for dependency injection.
 - Room for transcription history, FTS search, and persistent queue state.
-- WorkManager and an Android `JobService` for background execution paths.
+- One persisted, user-initiated JobScheduler job (`TranscriptionQueueJobService`) for the
+  whole transcription queue, and WorkManager for summaries requested by hand.
 - DataStore plus Android Keystore encryption for settings and API keys.
 - `MediaExtractor`/`MediaCodec` for audio conversion.
 - Gradle Kotlin DSL, a version catalog, Spotless/ktlint, Detekt, and Android Lint.
@@ -37,13 +38,14 @@ The app uses:
 
 - `app/src/main/java/com/andreacovelli/whispertranscriber/`
   - Root entry points and Android components: activities, application class,
-    workers, job services, and notification receivers.
+    job services, and notification receivers.
   - `background/`: background-share policies, notifications, and follow-up work.
   - `data/`: Room entities, DAOs, database migrations, and repositories.
   - `di/`: Hilt bindings and shared dispatchers/clients.
   - `history/`: history grouping, search-query construction, and export formats.
   - `media/`: hardware-backed audio conversion.
-  - `queue/`: staged audio and persisted queue execution models.
+  - `queue/`: staged audio, the job that runs the queue, and cancellation.
+  - `recording/`: microphone recording, and saving and queueing the result.
   - `security/`: Keystore encryption and sensitive-key helpers.
   - `services/`: queue, validation, and summarization services used by ViewModels.
   - `settings/`: provider settings and encrypted API-key persistence.
@@ -73,8 +75,8 @@ The app uses:
 
 - Use the checked-in Gradle wrapper, never a system Gradle installation.
 - The project requires JDK 21 through `kotlin.jvmToolchain(21)`.
-- The app currently has `minSdk = 26`, `targetSdk = 36`, and `compileSdk` 37.1.
-- The current Room database schema version is 20.
+- The app currently has `minSdk = 34`, `targetSdk = 36`, and `compileSdk` 37.1.
+- The current Room database schema version is 21.
 - Android instrumentation work needs an installed Android SDK and the appropriate
   emulator system image.
 - On Windows, Android Studio's bundled JBR is commonly located at:
@@ -189,8 +191,9 @@ toolchain or incremental-build settings.
 - Always clean up temporary conversion and staged files on success, failure, and
   cancellation where ownership permits.
 - Keep cancellation, retry, notification, and process-restart behavior aligned
-  across WorkManager, `BackgroundShareJobService`, queue DAOs, and the execution
-  runner.
+  across `TranscriptionQueueJobService`, `TranscriptionQueueRunner`, queue DAOs, and
+  the execution runner. Android accepts the queue job only while the app is visible;
+  a refused start must leave files queued.
 - Distinguish retryable failures from terminal failures deliberately. Do not
   create unbounded retry loops.
 

@@ -1,16 +1,10 @@
 package com.andreacovelli.whispertranscriber.queue
 
-import android.os.Build
 import com.andreacovelli.whispertranscriber.background.PostTranscriptionWorkSpec
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.settings.SummarizationSettings
 import com.andreacovelli.whispertranscriber.settings.TranscriptionProvider
 import com.andreacovelli.whispertranscriber.summary.decodeSummaryStyle
-
-enum class JobExecutionBackend {
-    WORK_MANAGER,
-    USER_INITIATED_JOB,
-}
 
 data class PersistedPostTranscriptionConfig(
     val summarizeAfterTranscription: Boolean,
@@ -20,13 +14,6 @@ data class PersistedPostTranscriptionConfig(
     val queuedSummaryStyle: String = "",
     val queuedSummaryCustomPrompt: String = "",
 )
-
-internal fun resolveShareExecutionBackend(preferImmediateBackgroundStart: Boolean): JobExecutionBackend =
-    if (preferImmediateBackgroundStart && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        JobExecutionBackend.USER_INITIATED_JOB
-    } else {
-        JobExecutionBackend.WORK_MANAGER
-    }
 
 internal fun PostTranscriptionWorkSpec.toPersistedConfig(): PersistedPostTranscriptionConfig =
     PersistedPostTranscriptionConfig(
@@ -53,10 +40,6 @@ internal fun PersistedPostTranscriptionConfig.toWorkSpecOrNull(): PostTranscript
         ),
     )
 }
-
-internal fun TranscriptionJob.executionBackendOrDefault(): JobExecutionBackend = runCatching {
-    JobExecutionBackend.valueOf(executionBackend)
-}.getOrDefault(JobExecutionBackend.WORK_MANAGER)
 
 internal fun TranscriptionJob.persistedPostTranscriptionConfig(): PersistedPostTranscriptionConfig =
     PersistedPostTranscriptionConfig(

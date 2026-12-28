@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
-class TranscriptionWorkerMimeSupportTest {
+class TranscriptionMimeSupportTest {
     @Test
     fun geminiNativeUploadMimeTypes_matchSupportedFormats() {
         assertEquals(

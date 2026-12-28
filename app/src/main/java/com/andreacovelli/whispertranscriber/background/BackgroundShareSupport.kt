@@ -9,7 +9,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -19,7 +18,6 @@ import com.andreacovelli.whispertranscriber.BackgroundShareResultNotificationRec
 import com.andreacovelli.whispertranscriber.CancelTranscriptionNotificationReceiver
 import com.andreacovelli.whispertranscriber.MainActivity
 import com.andreacovelli.whispertranscriber.R
-import com.andreacovelli.whispertranscriber.TranscriptionWorker
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.settings.SummarizationSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -390,14 +388,12 @@ private const val PROCESSING_GROUP_KEY = "background_share_processing_group"
 // however large job IDs grow. Foreground-service notifications are untagged and unaffected.
 private const val RESULT_NOTIFICATION_TAG = "result"
 private const val GENERIC_FAILURE_NOTIFICATION_TAG = "generic_failure"
-private const val RETRY_NOTIFICATION_TAG = "retry"
 private const val PROCESSING_NOTIFICATION_TAG = "processing"
 private const val PREPARING_SHARE_NOTIFICATION_TAG = "preparing_share"
 private const val PREPARING_SHARE_NOTIFICATION_ID = 0
 
 // Earlier versions posted untagged ongoing retry, processing, and preparing notifications from 60_000
-// upwards. Foreground job notifications start at 200_000, the transcription worker uses 1001, and summary
-// workers use negative IDs, so none of them is affected.
+// upwards. The queue job's own untagged notification uses 200_000, so it is not affected.
 private val LEGACY_ONGOING_NOTIFICATION_IDS = 60_000 until 200_000
 
 // Earlier versions posted untagged result notifications as 20_000 + jobId. Larger job IDs would
@@ -514,6 +510,7 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
     companion object {
         internal const val RESULT_CHANNEL_ID = "background_share_results"
         internal const val RESULT_GROUP_KEY = "background_share_result_group"
+        private const val TRANSCRIPTION_CHANNEL_ID = "transcription_channel"
     }
 
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -531,9 +528,9 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
         cancelPreparingShare()
     }
 
-    fun canPostNotifications(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+    fun canPostNotifications(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-        PackageManager.PERMISSION_GRANTED
+            PackageManager.PERMISSION_GRANTED
 
     fun showFailure(jobId: Int? = null, displayName: String, message: UserMessage) {
         val text = message.resolve(context)
@@ -549,18 +546,6 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
                 .setContentIntent(createOpenAppPendingIntent(context))
                 .setAutoCancel(true)
                 .setGroup(RESULT_GROUP_KEY),
-        )
-    }
-
-    fun showRetryScheduled(jobId: Int, displayName: String, message: UserMessage) {
-        notify(
-            tag = RETRY_NOTIFICATION_TAG,
-            id = jobId,
-            builder = processingBuilder(
-                jobId = jobId,
-                title = context.getString(R.string.transcription_retry_notification_title, displayName),
-                message = message.resolve(context),
-            ),
         )
     }
 
@@ -588,10 +573,6 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
                 message = message,
             ),
         )
-    }
-
-    fun cancelRetryScheduled(jobId: Int) {
-        NotificationManagerCompat.from(context).cancel(RETRY_NOTIFICATION_TAG, jobId)
     }
 
     fun cancelBackgroundProcessing(jobId: Int) {
@@ -660,6 +641,16 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
             message = message.resolve(context),
         ).build()
 
+    /** Shown while the queue job starts, before the first file is known. */
+    fun buildQueueStartingNotification(): Notification = processingBuilder(
+        jobId = null,
+        title = context.getString(
+            R.string.transcription_background_notification_title,
+            context.getString(R.string.background_share_generic_audio_label),
+        ),
+        message = context.getString(R.string.transcription_status_starting),
+    ).build()
+
     @SuppressLint("MissingPermission")
     private fun notify(tag: String, id: Int, builder: NotificationCompat.Builder) {
         if (!canPostNotifications()) return
@@ -685,7 +676,7 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
     private fun ensureTranscriptionChannel() {
         notificationManager.createNotificationChannel(
             NotificationChannel(
-                TranscriptionWorker.CHANNEL_ID,
+                TRANSCRIPTION_CHANNEL_ID,
                 context.getString(R.string.notification_channel_transcription),
                 NotificationManager.IMPORTANCE_LOW,
             ),
@@ -707,9 +698,9 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
     }
 
     private fun processingBuilder(jobId: Int?, title: String, message: String): NotificationCompat.Builder =
-        NotificationCompat.Builder(context, TranscriptionWorker.CHANNEL_ID)
+        NotificationCompat.Builder(context, TRANSCRIPTION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setPrivateContent(context, TranscriptionWorker.CHANNEL_ID, R.string.notification_public_processing)
+            .setPrivateContent(context, TRANSCRIPTION_CHANNEL_ID, R.string.notification_public_processing)
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))

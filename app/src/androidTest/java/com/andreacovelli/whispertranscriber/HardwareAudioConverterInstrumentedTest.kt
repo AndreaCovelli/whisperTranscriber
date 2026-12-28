@@ -4,7 +4,6 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import android.os.Build
 import androidx.core.net.toUri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,7 +22,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -168,7 +166,6 @@ class HardwareAudioConverterInstrumentedTest {
 
     @Test
     fun convertTo16kMonoWav_convertsOggOpusInput() = runBlocking {
-        assumeTrue("Ogg muxing needs API 29", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         val inputFile = File.createTempFile("converter_input_", ".ogg", context.cacheDir)
         val outputFile = File.createTempFile("converter_output_", ".wav", context.cacheDir)
         try {

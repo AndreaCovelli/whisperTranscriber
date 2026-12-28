@@ -37,7 +37,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -127,10 +126,8 @@ class HistoryViewModelInstrumentedTest {
         dispatch(HistoryMsg.FinishDeleteItem(removed))
         awaitDeleted(removedAudio)
         assertNull(fixture.repository.getJob(removedJob))
-        assertFalse(removedJob in fixture.scheduler.active)
         assertEquals(kept, fixture.repository.getJob(keptJob)?.historyId)
         assertTrue(keptAudio.isFile)
-        assertTrue(keptJob in fixture.scheduler.active)
     }
 
     @Test
@@ -151,7 +148,6 @@ class HistoryViewModelInstrumentedTest {
         assertEquals("Restored transcript", history(item)?.text)
         assertEquals(item, fixture.repository.getJob(job)?.historyId)
         assertTrue(audio.isFile)
-        assertTrue(job in fixture.scheduler.active)
     }
 
     @Test
@@ -170,7 +166,6 @@ class HistoryViewModelInstrumentedTest {
         awaitDeleted(firstAudio, secondAudio)
         assertNull(fixture.repository.getJob(firstJob))
         assertNull(fixture.repository.getJob(secondJob))
-        assertTrue(fixture.scheduler.active.isEmpty())
     }
 
     @Test
@@ -343,8 +338,8 @@ class HistoryViewModelInstrumentedTest {
             ),
         )
 
-    private suspend fun insertLinkedJob(historyId: Int, stagedFile: File): Int {
-        val id = fixture.db.transcriptionJobDao().insert(
+    private suspend fun insertLinkedJob(historyId: Int, stagedFile: File): Int =
+        fixture.db.transcriptionJobDao().insert(
             TranscriptionJob(
                 uri = "content://test/audio.wav",
                 displayName = "audio.wav",
@@ -353,9 +348,6 @@ class HistoryViewModelInstrumentedTest {
                 historyId = historyId,
             ),
         ).toInt()
-        fixture.scheduler.active += id
-        return id
-    }
 
     private fun stagedAudio(): File {
         val directory = File(context.noBackupFilesDir, "queued_audio").apply { mkdirs() }
