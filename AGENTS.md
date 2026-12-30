@@ -70,7 +70,7 @@ The app uses:
 - `gradle/libs.versions.toml`: dependency and plugin versions.
 - `.github/workflows/`: CI, dependency scan and submission, and tagged release automation.
 - `mise.toml`: pinned JDK and tools, and the check tasks that CI runs.
-- `release-guide.txt`: release-keystore setup and release process.
+- `release-guide.md`: release-keystore setup and release process.
 
 ## Toolchain and Local Setup
 
@@ -272,7 +272,7 @@ checks and report exactly what was not run and why.
 - Treat shared audio, transcripts, summaries, filenames, and notification content
   as private user data. Minimize retention and diagnostic logging.
 - Release signing material belongs in local secure storage and GitHub Actions
-  secrets only. Follow `release-guide.txt`; never add a keystore to the repository.
+  secrets only. Follow `release-guide.md`. Never add a keystore to the repository.
 
 ## Git, CI, and Releases
 

@@ -357,7 +357,7 @@ the pull request's base or with the last commit that passed on main. To keep pul
 fast, `minifiedSmoke` runs there only for R8, export, and build changes, and on main for
 any app change. The dependency scan also runs weekly and before each release; manual CI runs
 execute everything. `Validate` aggregates the results. See
-[the release guide](release-guide.txt) for signing setup and tag-triggered releases.
+[the release guide](release-guide.md) for signing setup and tag-triggered releases.
 
 ---
 
