@@ -57,12 +57,12 @@ class SettingsScreenInstrumentedTest {
             ),
         )
         val microsoft = context.getString(R.string.provider_option_microsoft_speech)
-        val pro = context.getString(R.string.provider_option_pro)
+        val neon = context.getString(R.string.provider_option_neon)
         composeRule.onNodeWithText(microsoft).performScrollTo().assertIsNotSelected()
-        composeRule.onAllNodesWithText(context.getString(R.string.provider_option_flash))[0].assertIsSelected()
+        composeRule.onAllNodesWithText(context.getString(R.string.provider_option_helium))[0].assertIsSelected()
 
         composeRule.onNodeWithText(microsoft).performClick()
-        composeRule.onAllNodesWithText(pro)[1].performScrollTo().performClick()
+        composeRule.onAllNodesWithText(neon)[1].performScrollTo().performClick()
 
         assertEquals(
             listOf(

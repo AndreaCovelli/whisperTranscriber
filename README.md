@@ -7,7 +7,7 @@ Share one or more audio files from a file manager or audio player, pick them in 
 
 ## Features
 
-- **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2.5 or Gemini (Flash Lite, Flash, Pro, or a custom model)
+- **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2.5 or Gemini (Flash Lite, Helium, Neon, or a custom model)
 - **In-app recording** — record from the microphone, including with the screen off; the recording is saved as Ogg-Opus to `Recordings/WhisperTranscriber` and queued for transcription, and one cut off by a crash or restart is recovered when the app next starts
 - **Batch processing** — share multiple audio files at once; jobs are staged locally, queued, and processed sequentially
 - **Long recordings** — audio longer than a provider handles well in one request is split at pauses and transcribed in parts

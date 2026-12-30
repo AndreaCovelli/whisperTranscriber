@@ -171,7 +171,7 @@ private fun ItemDetails(item: TranscriptionHistory) {
         stringResource(R.string.history_item_language, item.language),
         // Older items have no provider, and an unrecognized name is hidden rather than guessed.
         TranscriptionProvider.entries.find { it.name == item.providerName }
-            ?.let { stringResource(providerFamilyLabel(it)) },
+            ?.let { stringResource(providerFamilyLabel(it, item.model)) },
         item.model.takeIf(String::isNotBlank)?.let { stringResource(R.string.history_item_model, it) },
         stringResource(R.string.history_item_speaker_labels).takeIf { item.speakerLabels },
     )

@@ -39,11 +39,12 @@ import kotlinx.coroutines.withContext
 
 internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
+/** Settings, jobs, and history store these names, so a name stays when a newer model family takes its place. */
 enum class TranscriptionProvider(val modelName: String? = null) {
     MICROSOFT_MAI_TRANSCRIBE(MICROSOFT_MAI_TRANSCRIBE_MODEL),
-    GEMINI_FLASH_LITE("gemini-flash-lite-latest"),
-    GEMINI_FLASH("gemini-flash-latest"),
-    GEMINI_PRO("gemini-pro-latest"),
+    GEMINI_FLASH_LITE("gemini-3.5-flash-lite"),
+    GEMINI_FLASH("gemini-helium"),
+    GEMINI_PRO("gemini-4-neon"),
     GEMINI_CUSTOM, // model name stored separately in DataStore
     ;
 
