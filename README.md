@@ -61,7 +61,8 @@ Install JDK 21 (`mise install` provides the pinned one) and the Android SDK (pla
 a local, untracked `local.properties`. Use the checked-in wrapper. Run only one
 Gradle invocation at a time in this workspace.
 
-The APK will be written to `app/build/outputs/apk/debug/`.
+The APK will be written to `app/build/outputs/apk/debug/`. Debug builds use the application ID
+`com.andreacovelli.whispertranscriber.debug`, so they install next to a released version and keep their own data.
 
 ### 3. Run tests
 
