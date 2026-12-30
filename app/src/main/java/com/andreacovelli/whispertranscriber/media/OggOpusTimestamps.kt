@@ -45,7 +45,7 @@ internal object OggOpusTimestamps {
                 val segmentSize = page.unsignedByte(PAGE_HEADER_BYTES + index)
                 val samples = packetSamples ?: when {
                     headersLeft > 0 || segmentSize == 0 -> 0
-                    else -> OpusUtil.parsePacketAudioSampleCount(page.slice(segmentStart, segmentSize))
+                    else -> OpusUtil.parsePacketAudioSampleCount(page.section(segmentStart, segmentSize))
                 }
                 segmentStart += segmentSize
                 // A full segment means that the packet continues in the next one.
@@ -61,12 +61,12 @@ internal object OggOpusTimestamps {
     }
 
     private fun pageAt(ogg: ByteBuffer, start: Int): ByteBuffer? {
-        val rest = ogg.slice(start, ogg.capacity() - start)
+        val rest = ogg.section(start, ogg.capacity() - start)
         if (rest.capacity() < PAGE_HEADER_BYTES || rest.getInt(0) != CAPTURE_PATTERN) return null
         val headerSize = PAGE_HEADER_BYTES + rest.segmentCount()
         if (rest.capacity() < headerSize) return null
         val pageSize = headerSize + (PAGE_HEADER_BYTES until headerSize).sumOf { rest.unsignedByte(it) }
-        return if (rest.capacity() < pageSize) null else rest.slice(0, pageSize).order(ByteOrder.LITTLE_ENDIAN)
+        return if (rest.capacity() < pageSize) null else rest.section(0, pageSize).order(ByteOrder.LITTLE_ENDIAN)
     }
 
     /** A [page] whose audio ends [audioEnd] samples into the stream. */
@@ -97,6 +97,10 @@ internal object OggOpusTimestamps {
 
     // OpusHead and OpusTags come before the audio.
     private const val HEADER_PACKETS = 2
+
+    // On Android 14, slice(index, length) returns the wrong bytes when called on a slice.
+    private fun ByteBuffer.section(start: Int, size: Int): ByteBuffer =
+        duplicate().apply { limit(start + size).position(start) }.slice()
 
     private fun ByteBuffer.segmentCount(): Int = unsignedByte(SEGMENT_COUNT_OFFSET)
 
