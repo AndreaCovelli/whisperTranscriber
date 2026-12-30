@@ -59,13 +59,36 @@ internal data class ReaderMatches(
     }
 }
 
-internal fun findMatches(content: ReaderContent, query: String): ReaderMatches {
-    val matcher = HistorySearchMatcher.of(query) ?: return ReaderMatches(query)
-    return ReaderMatches(
-        query = query,
-        transcript = findMatches(content.item.text, content.transcript, matcher),
-        summary = findMatches(content.item.summary, content.summary, matcher),
-    )
+/** Holds just the previous search while the reader is open, so a new summary need not rescan the transcript. */
+internal data class ReaderSearch(val content: ReaderContent? = null, val matches: ReaderMatches = ReaderMatches()) {
+    fun update(item: TranscriptionHistory?, query: String): ReaderSearch {
+        if (item == null) return ReaderSearch(matches = ReaderMatches(query))
+        val sameText = content?.item?.text == item.text
+        val sameSummary = content?.item?.summary == item.summary
+        val next = ReaderContent(
+            item,
+            if (sameText) content.transcript else splitIntoBlocks(item.text),
+            if (sameSummary) content.summary else splitIntoBlocks(item.summary),
+        )
+        val sameQuery = matches.query == query
+        if (sameQuery && sameText && sameSummary) return ReaderSearch(next, matches)
+        val matcher = HistorySearchMatcher.of(query) ?: return ReaderSearch(next, ReaderMatches(query))
+        val transcript = if (sameText &&
+            sameQuery
+        ) {
+            matches.transcript
+        } else {
+            findMatches(item.text, next.transcript, matcher)
+        }
+        val summary = if (sameSummary &&
+            sameQuery
+        ) {
+            matches.summary
+        } else {
+            findMatches(item.summary, next.summary, matcher)
+        }
+        return ReaderSearch(next, ReaderMatches(query, transcript, summary))
+    }
 }
 
 /** Opens a saved item in the reader at the first match of [searchQuery]; [openedAt] tells two openings apart. */

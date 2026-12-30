@@ -72,6 +72,7 @@ sealed interface MainMsg {
     data class ProviderSummaryChanged(val summary: ProviderSummary) : MainMsg
     data class ConfirmFileRemovalChanged(val enabled: Boolean) : MainMsg
     data class RecordingStateChanged(val state: RecordingState) : MainMsg
+    data object JobObservationStopped : MainMsg
     data class JobPresentationChanged(
         val jobs: List<TranscriptionJobState>,
         val batchProgressState: BatchProgressState?,
@@ -121,6 +122,8 @@ internal object MainReducer {
         }
 
         is MainMsg.ConfirmRemoval, MainMsg.CancelRemoval -> state.copy(removalToConfirm = null)
+
+        MainMsg.JobObservationStopped -> state.copy(jobsLoaded = false)
 
         is MainMsg.JobPresentationChanged -> resolveJobRevealAfterPresentation(
             state.copy(

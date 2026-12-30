@@ -83,6 +83,10 @@ fun MainScreen(
     onNavigateToSettings: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, viewModel) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.observeJobs() }
+    }
     val listState = rememberLazyListState()
     val navigator = rememberReaderNavigator()
     val textActions = rememberSavedTextActions(viewModel::loadText, viewModel::shareText)

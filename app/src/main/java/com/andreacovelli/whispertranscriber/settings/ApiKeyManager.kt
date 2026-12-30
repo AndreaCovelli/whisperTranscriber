@@ -289,21 +289,24 @@ class ApiKeyManager @Inject constructor(
     }
 
     // Read flows for UI state (does not expose keys)
-    private fun getApiKeyStateFlow(key: Preferences.Key<String>): Flow<ApiKeyState> = store.data.map { p ->
-        val enc = p[key]
-        if (enc == null) {
-            ApiKeyState.Missing
-        } else {
-            try {
-                KeystoreCrypto.decryptFromBase64(enc).fill(0)
-                ApiKeyState.Present
-            } catch (_: GeneralSecurityException) {
-                ApiKeyState.Error(UserMessage(R.string.api_key_decryption_failed))
-            } catch (_: IllegalArgumentException) {
-                ApiKeyState.Error(UserMessage(R.string.api_key_decryption_failed))
+    private fun getApiKeyStateFlow(key: Preferences.Key<String>): Flow<ApiKeyState> = store.data
+        .map { it[key] }
+        .distinctUntilChanged()
+        .map { enc ->
+            if (enc == null) {
+                ApiKeyState.Missing
+            } else {
+                try {
+                    KeystoreCrypto.decryptFromBase64(enc).fill(0)
+                    ApiKeyState.Present
+                } catch (_: GeneralSecurityException) {
+                    ApiKeyState.Error(UserMessage(R.string.api_key_decryption_failed))
+                } catch (_: IllegalArgumentException) {
+                    ApiKeyState.Error(UserMessage(R.string.api_key_decryption_failed))
+                }
             }
         }
-    }.flowOn(ioDispatcher)
+        .flowOn(ioDispatcher)
 
     val microsoftSpeechApiKeyStateFlow: Flow<ApiKeyState> = getApiKeyStateFlow(MICROSOFT_SPEECH_API_KEY_ENC)
     val geminiApiKeyStateFlow: Flow<ApiKeyState> = getApiKeyStateFlow(GEMINI_API_KEY_ENC)

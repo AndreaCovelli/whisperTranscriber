@@ -26,9 +26,11 @@ import com.andreacovelli.whispertranscriber.ui.main.ProviderSummary
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -49,6 +51,7 @@ class MainViewModelInstrumentedTest {
     private lateinit var settings: IsolatedSettings
     private lateinit var fixture: RepairTestFixture
     private lateinit var viewModel: MainViewModel
+    private lateinit var observation: Job
 
     @Before
     fun setUp() = runBlocking {
@@ -76,6 +79,7 @@ class MainViewModelInstrumentedTest {
             ),
             Dispatchers.IO,
         )
+        observation = viewModel.viewModelScope.launch { viewModel.observeJobs() }
     }
 
     @After
@@ -88,6 +92,20 @@ class MainViewModelInstrumentedTest {
         fixture.close()
         settings.close()
         testFiles.forEach(File::delete)
+    }
+
+    @Test
+    fun notificationWhileStopped_waitsForTheRefreshedQueueBeforeResolvingTheJob() = runBlocking {
+        awaitState { it.jobsLoaded }
+        observation.cancelAndJoin()
+        val jobId = insertJob(JOB_STATUS_COMPLETED, historyId = insertHistory("New transcript"))
+
+        dispatch(MainMsg.BackgroundShareResultOpened(jobId))
+
+        assertTrue(viewModel.uiState.value.jobRevealRequest is JobRevealRequest.AwaitingPresentation)
+        observation = viewModel.viewModelScope.launch { viewModel.observeJobs() }
+        val state = awaitState { it.jobRevealRequest is JobRevealRequest.Ready }
+        assertEquals(jobId, (state.jobRevealRequest as JobRevealRequest.Ready).jobId)
     }
 
     @Test

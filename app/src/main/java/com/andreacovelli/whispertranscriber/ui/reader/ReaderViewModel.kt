@@ -12,7 +12,6 @@ import com.andreacovelli.whispertranscriber.background.SummaryScheduler
 import com.andreacovelli.whispertranscriber.data.HistoryContentField
 import com.andreacovelli.whispertranscriber.data.HistoryRepository
 import com.andreacovelli.whispertranscriber.data.SummaryAttempt
-import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
 import com.andreacovelli.whispertranscriber.di.IoDispatcher
 import com.andreacovelli.whispertranscriber.services.TranscriptionQueueService
 import com.andreacovelli.whispertranscriber.services.UndoableHistoryService
@@ -27,7 +26,6 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,9 +33,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -61,19 +60,9 @@ class ReaderViewModel @AssistedInject constructor(
         fun create(historyId: Int): ReaderViewModel
     }
 
-    private data class Texts(
-        val item: TranscriptionHistory,
-        val transcript: List<TextBlock>,
-        val summary: List<TextBlock>,
-    )
-
     private data class SummaryOptions(val canSummarize: Boolean, val styleChoices: SummaryStyleChoices)
 
     private val viewState = MutableStateFlow(ReaderViewState())
-
-    private val texts: Flow<Texts?> = historyRepository.observeById(historyId)
-        .distinctUntilChanged()
-        .map { item -> item?.let { Texts(it, splitIntoBlocks(it.text), splitIntoBlocks(it.summary)) } }
 
     private val summaryProgress: Flow<SummaryProgress> = combine(
         summaryRepository.observeAttempt(historyId),
@@ -94,33 +83,30 @@ class ReaderViewModel @AssistedInject constructor(
         )
     }
 
-    private val content: Flow<ReaderContent?> = combine(
-        texts,
-        undoableHistory.deletedIds,
-        summaryProgress,
-        summaryOptions,
-    ) { texts, deletedIds, progress, options ->
-        texts?.takeIf { historyId !in deletedIds }?.let {
-            ReaderContent(
-                item = it.item,
-                transcript = it.transcript,
-                summary = it.summary,
-                summaryProgress = progress,
-                canSummarize = options.canSummarize,
-                summaryStyleChoices = options.styleChoices,
-            )
-        }
-    }
+    // Summary progress, settings and undo events do not change the text being searched.
+    private val searched = combine(
+        historyRepository.observeById(historyId).distinctUntilChanged(),
+        viewState.map { it.find?.query.orEmpty() }.distinctUntilChanged(),
+        ::Pair,
+    ).runningFold(ReaderSearch()) { previous, (item, query) ->
+        previous.update(item, query)
+    }.drop(1)
 
     // Splitting and searching hours of speech is too slow for the main thread. The texts are let go while the
     // reader is closed, because the view model of every opened item stays until the user leaves the screen.
-    @OptIn(ExperimentalCoroutinesApi::class)
     internal val uiState: StateFlow<ReaderUiState> = combine(
-        content,
-        viewState.map { it.find?.query.orEmpty() }.distinctUntilChanged(),
-        ::Pair,
-    )
-        .mapLatest { (content, query) -> content to (content?.let { findMatches(it, query) } ?: ReaderMatches(query)) }
+        searched,
+        undoableHistory.deletedIds,
+        summaryProgress,
+        summaryOptions,
+    ) { (texts, matches), deletedIds, progress, options ->
+        val content = texts?.takeIf { historyId !in deletedIds }?.copy(
+            summaryProgress = progress,
+            canSummarize = options.canSummarize,
+            summaryStyleChoices = options.styleChoices,
+        )
+        content to if (content == null) ReaderMatches(matches.query) else matches
+    }
         .flowOn(ioDispatcher)
         .combine(viewState) { (content, matches), view -> buildReaderUiState(content, matches, view) }
         .stateIn(

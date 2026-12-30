@@ -33,8 +33,6 @@ data class PostTranscriptionWorkSpec(
 )
 
 internal const val RESULT_TEXT_PAGE_MAX_LENGTH = 420
-internal const val RESULT_CACHE_MAX_ENTRIES = 20
-internal const val RESULT_CACHE_TTL_MILLIS = 24L * 60L * 60L * 1_000L
 private const val LIST_ITEM_BREAK_LOOKAHEAD = 120
 
 internal enum class BackgroundShareResultKind {
@@ -56,63 +54,6 @@ private val sentenceBoundaryAbbreviations = setOf(
     "st",
     "vs",
 )
-
-internal data class CachedShareResult(val displayName: String, val pages: List<String>)
-
-internal class TimedLruCache<K, V>(
-    private val maxEntries: Int,
-    private val ttlMillis: Long,
-    private val nowMillis: () -> Long = System::currentTimeMillis,
-) {
-    private data class Entry<V>(val value: V, val createdAt: Long)
-
-    private val entries = LinkedHashMap<K, Entry<V>>(maxEntries, 0.75f, true)
-
-    init {
-        require(maxEntries > 0) { "Cache size must be positive." }
-        require(ttlMillis > 0) { "Cache TTL must be positive." }
-    }
-
-    @Synchronized
-    operator fun get(key: K): V? {
-        val entry = entries[key] ?: return null
-        if (nowMillis() - entry.createdAt >= ttlMillis) {
-            entries.remove(key)
-            return null
-        }
-        return entry.value
-    }
-
-    @Synchronized
-    operator fun set(key: K, value: V) {
-        removeExpired()
-        entries[key] = Entry(value, nowMillis())
-        while (entries.size > maxEntries) {
-            entries.remove(entries.entries.first().key)
-        }
-    }
-
-    @Synchronized
-    fun remove(key: K) {
-        entries.remove(key)
-    }
-
-    @Synchronized
-    fun removeMatching(predicate: (K) -> Boolean) {
-        entries.keys.removeAll(predicate)
-    }
-
-    @Synchronized
-    fun size(): Int {
-        removeExpired()
-        return entries.size
-    }
-
-    private fun removeExpired() {
-        val now = nowMillis()
-        entries.entries.removeAll { (_, entry) -> now - entry.createdAt >= ttlMillis }
-    }
-}
 
 internal data class BackgroundShareResultPage(val text: String, val index: Int, val total: Int) {
     val hasPrevious: Boolean
@@ -369,19 +310,6 @@ private fun createResultOpenAppPendingIntent(context: Context, jobId: Int): Pend
     )
 }
 
-private fun createResultDismissPendingIntent(context: Context, jobId: Int): PendingIntent {
-    val intent = Intent(context, BackgroundShareResultNotificationReceiver::class.java).apply {
-        action = BackgroundShareResultNotificationReceiver.ACTION_DISMISS_RESULT_PAGE
-        putExtra(BackgroundShareResultNotificationReceiver.EXTRA_JOB_ID, jobId)
-    }
-    return PendingIntent.getBroadcast(
-        context,
-        jobId,
-        intent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-}
-
 private const val PROCESSING_GROUP_KEY = "background_share_processing_group"
 
 // Each notification kind has its own tag and uses the job ID as its ID, so kinds can never collide
@@ -469,7 +397,6 @@ private fun buildResultNotification(
                 .setSummaryText(pageLabel),
         )
         .setContentIntent(createResultOpenAppPendingIntent(context, jobId))
-        .setDeleteIntent(createResultDismissPendingIntent(context, jobId))
         .setOnlyAlertOnce(true)
         .setAutoCancel(true)
         .setGroup(BackgroundShareNotifier.RESULT_GROUP_KEY)
@@ -514,10 +441,6 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
     }
 
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    private val pageCache = TimedLruCache<Pair<Int, BackgroundShareResultKind>, CachedShareResult>(
-        maxEntries = RESULT_CACHE_MAX_ENTRIES,
-        ttlMillis = RESULT_CACHE_TTL_MILLIS,
-    )
 
     init {
         ensureResultChannel()
@@ -584,35 +507,8 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
     }
 
     fun cancelResult(jobId: Int) {
-        clearCache(jobId)
         NotificationManagerCompat.from(context).cancel(RESULT_NOTIFICATION_TAG, jobId)
         legacyResultNotificationId(jobId)?.let { legacyId -> notificationManager.cancel(legacyId) }
-    }
-
-    internal fun clearCache(jobId: Int) {
-        pageCache.removeMatching { (cachedJobId, _) -> cachedJobId == jobId }
-    }
-
-    internal fun showCachedResultPage(jobId: Int, resultKind: BackgroundShareResultKind, pageIndex: Int): Boolean {
-        val cached = pageCache[jobId to resultKind] ?: return false
-        val resolvedIndex = pageIndex.coerceIn(0, cached.pages.lastIndex)
-        val page = BackgroundShareResultPage(
-            text = cached.pages[resolvedIndex],
-            index = resolvedIndex,
-            total = cached.pages.size,
-        )
-        notify(
-            tag = RESULT_NOTIFICATION_TAG,
-            id = jobId,
-            builder = buildResultNotification(
-                context = context,
-                displayName = cached.displayName,
-                resultKind = resultKind,
-                page = page,
-                jobId = jobId,
-            ),
-        )
-        return true
     }
 
     internal fun showResultPage(
@@ -628,10 +524,17 @@ class BackgroundShareNotifier @Inject constructor(@param:ApplicationContext priv
             return
         }
 
-        val pages = splitNotificationTextPages(normalizedText, RESULT_TEXT_PAGE_MAX_LENGTH)
-        pageCache[jobId to resultKind] = CachedShareResult(displayName, pages)
-
-        showCachedResultPage(jobId, resultKind, pageIndex)
+        notify(
+            tag = RESULT_NOTIFICATION_TAG,
+            id = jobId,
+            builder = buildResultNotification(
+                context = context,
+                displayName = displayName,
+                resultKind = resultKind,
+                page = resolveNotificationTextPage(normalizedText, pageIndex),
+                jobId = jobId,
+            ),
+        )
     }
 
     fun buildProcessingNotification(jobId: Int, displayName: String, message: UserMessage): Notification =

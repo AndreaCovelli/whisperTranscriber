@@ -1,8 +1,8 @@
 package com.andreacovelli.whispertranscriber
 
+import com.andreacovelli.whispertranscriber.data.JobHistoryPreview
 import com.andreacovelli.whispertranscriber.data.JobWithResult
 import com.andreacovelli.whispertranscriber.data.SummaryAttempt
-import com.andreacovelli.whispertranscriber.data.TranscriptionHistory
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_COMPLETED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_ERROR
@@ -79,7 +79,13 @@ class MainJobPresentationTest {
 
     private fun result(historyId: Int, summaryError: UserMessage? = null) = JobWithResult(
         job = job(id = 1).copy(status = JOB_STATUS_COMPLETED, historyId = historyId),
-        history = TranscriptionHistory(id = historyId, text = "Transcript text", language = "en"),
+        history = JobHistoryPreview(
+            id = historyId,
+            text = "Transcript text",
+            language = "en",
+            model = "",
+            summary = "",
+        ),
         summaryAttempt = summaryError?.let { SummaryAttempt(historyId, "attempt", StoredMessages.encode(it)) },
     )
 

@@ -4,7 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import androidx.room.Transaction
+import com.andreacovelli.whispertranscriber.history.PREVIEW_LENGTH
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_CANCELLED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_CLEARED
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_COMPLETED
@@ -196,7 +196,6 @@ interface TranscriptionJobDao {
     )
     suspend fun markSummaryCleared(historyId: Int, finishedAt: Long): Int
 
-    @Transaction
     @Query(
         """
         WITH recent_terminal AS (
@@ -212,8 +211,13 @@ interface TranscriptionJobDao {
             ORDER BY finishedAt DESC, id DESC
             LIMIT 100
         )
-        SELECT *
-        FROM active_jobs
+        SELECT j.*, h.id AS result_id, h.language AS result_language, h.model AS result_model,
+               substr(ltrim(h.text, char(9,10,11,12,13,32)), 1, $PREVIEW_LENGTH) AS result_text,
+               substr(ltrim(h.summary, char(9,10,11,12,13,32)), 1, $PREVIEW_LENGTH) AS result_summary,
+               a.historyId AS attempt_historyId, a.attemptId AS attempt_attemptId, a.error AS attempt_error
+        FROM active_jobs AS j
+        LEFT JOIN transcription_history AS h ON h.id = j.historyId
+        LEFT JOIN summary_attempts AS a ON a.historyId = j.historyId
         WHERE status NOT IN (
             '$JOB_STATUS_COMPLETED',
             '$JOB_STATUS_ERROR',
@@ -221,8 +225,8 @@ interface TranscriptionJobDao {
             '$JOB_STATUS_CLEARED'
         )
            OR isRunning = 1
-           OR id IN (SELECT id FROM recent_terminal)
-        ORDER BY timestamp ASC, id ASC
+           OR j.id IN (SELECT id FROM recent_terminal)
+        ORDER BY j.timestamp ASC, j.id ASC
         """,
     )
     fun getAllJobs(): Flow<List<JobWithResult>>

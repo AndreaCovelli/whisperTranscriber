@@ -13,10 +13,26 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReaderStateTest {
+    @Test
+    fun newSummary_reusesTranscriptMatchesUntilTheQueryOrTextChanges() {
+        val item = content("one two one").item
+        val initial = ReaderSearch().update(item, "one")
+        val summarized = initial.update(item.copy(summary = "one"), "one")
+        assertSame(initial.matches.transcript, summarized.matches.transcript)
+        assertEquals(1, summarized.matches.summary.size)
+        val renamed = summarized.update(item.copy(summary = "one", summaryModel = "new"), "one")
+        assertSame(summarized.matches, renamed.matches)
+        assertEquals("new", renamed.content?.item?.summaryModel)
+        assertEquals(1, summarized.update(item, "two").matches.transcript.size)
+        assertTrue(summarized.update(item.copy(text = "two"), "one").matches.transcript.isEmpty())
+        assertNull(summarized.update(null, "one").content)
+    }
+
     @Test
     fun missingItem_isLoadedWithoutContent() {
         val state = buildReaderUiState(content = null, ReaderMatches(), ReaderViewState())
@@ -60,7 +76,7 @@ class ReaderStateTest {
     fun matchesOfAnEarlierQuery_areNotShown() {
         val content = content("one two")
 
-        val state = buildReaderUiState(content, findMatches(content, "one"), opened("two"))
+        val state = buildReaderUiState(content, ReaderSearch().update(content.item, "one").matches, opened("two"))
 
         assertNull(checkNotNull(state.find).matches)
     }
@@ -150,7 +166,7 @@ class ReaderStateTest {
     private fun ReaderViewState.reduce(vararg messages: ReaderMsg) = messages.fold(this, ReaderReducer::reduce)
 
     private fun show(content: ReaderContent, view: ReaderViewState): ReaderUiState =
-        buildReaderUiState(content, findMatches(content, view.find?.query.orEmpty()), view)
+        buildReaderUiState(content, ReaderSearch().update(content.item, view.find?.query.orEmpty()).matches, view)
 
     private fun content(transcript: String, summary: String = "") = ReaderContent(
         item = TranscriptionHistory(id = 1, text = transcript, summary = summary, language = "en"),
