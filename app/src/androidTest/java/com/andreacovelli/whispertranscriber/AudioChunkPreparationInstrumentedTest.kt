@@ -12,6 +12,7 @@ import com.andreacovelli.whispertranscriber.media.Pcm16WavWriter
 import com.andreacovelli.whispertranscriber.transcription.AudioPreparationListener
 import com.andreacovelli.whispertranscriber.transcription.PreparedAudioInput
 import com.andreacovelli.whispertranscriber.transcription.TranscriptionAudioPreparer
+import com.andreacovelli.whispertranscriber.transcription.deleteTemporaryFile
 import com.andreacovelli.whispertranscriber.transcription.inspectAudioFile
 import java.io.File
 import java.nio.ByteBuffer
@@ -51,7 +52,7 @@ class AudioChunkPreparationInstrumentedTest {
             assertTrue(inspectAudioFile(microsoftPart.file).durationUs in 1_900_000L..2_100_000L)
             assertEquals(microsoftPart.file, microsoftPart.tempFileToClean)
         } finally {
-            part?.tempFileToClean?.let(preparer::deleteTemporaryFile)
+            part?.tempFileToClean?.let(::deleteTemporaryFile)
             source.delete()
         }
         assertFalse(part.tempFileToClean?.exists() ?: false)
@@ -74,7 +75,7 @@ class AudioChunkPreparationInstrumentedTest {
             assertTrue(part is PreparedAudioInput.Gemini)
             assertEquals(44L + second * PCM16_BYTES_PER_SAMPLE, (part as PreparedAudioInput.Gemini).file.length())
         } finally {
-            part?.tempFileToClean?.let(preparer::deleteTemporaryFile)
+            part?.tempFileToClean?.let(::deleteTemporaryFile)
             source.delete()
         }
     }
@@ -100,7 +101,7 @@ class AudioChunkPreparationInstrumentedTest {
             assertTrue(microsoftInput.file != source)
             assertEquals(microsoftInput.file, microsoftInput.tempFileToClean)
         } finally {
-            prepared?.tempFileToClean?.let(preparer::deleteTemporaryFile)
+            prepared?.tempFileToClean?.let(::deleteTemporaryFile)
             source.delete()
         }
     }
@@ -136,7 +137,7 @@ class AudioChunkPreparationInstrumentedTest {
             assertEquals(prepared.file, prepared.tempFileToClean)
             assertTrue(source.exists())
         } finally {
-            prepared?.tempFileToClean?.let(preparer::deleteTemporaryFile)
+            prepared?.tempFileToClean?.let(::deleteTemporaryFile)
             source.delete()
         }
     }
@@ -163,12 +164,12 @@ class AudioChunkPreparationInstrumentedTest {
 
         override suspend fun onNotification(text: UserMessage) = Unit
     }
+}
 
-    private fun writeSilentWav(file: File, sampleCount: Long) {
-        Pcm16WavWriter(file).use { writer ->
-            val bytes = (sampleCount * PCM16_BYTES_PER_SAMPLE).toInt()
-            writer.writePcm16Buffer(ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN), bytes)
-            writer.finish()
-        }
+internal fun writeSilentWav(file: File, sampleCount: Long) {
+    Pcm16WavWriter(file).use { writer ->
+        val bytes = (sampleCount * PCM16_BYTES_PER_SAMPLE).toInt()
+        writer.writePcm16Buffer(ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN), bytes)
+        writer.finish()
     }
 }

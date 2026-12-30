@@ -84,17 +84,12 @@ class TranscriptionAudioPreparer @Inject constructor(
         val header = readContainerHeader(uri)
         val mimeType = TranscriptionMimeSupport.resolveUploadMimeType(inputMimeType, header)
         val nativeMimeType = TranscriptionMimeSupport.nativeUploadMimeType(mimeType, header, usingMicrosoftSpeech)
-        val policy = AudioChunkingPolicy.forProvider(usingMicrosoftSpeech)
-        // Splitting works on decoded PCM, so long recordings are converted even when the format is supported.
-        val chunkingNeeded = nativeMimeType != null && policy.requiresChunking(
-            reusableLocalFileForUri(uri)?.let { file -> withContext(ioDispatcher) { inspectDurationUsOrUnknown(file) } }
-                ?: -1L,
-        )
-        return if (nativeMimeType == null || chunkingNeeded) {
-            prepareConvertedAudio(jobId, uri, mimeType, usingMicrosoftSpeech, chunkingNeeded, listener)
-        } else {
-            prepareNativeAudio(jobId, uri, nativeMimeType, usingMicrosoftSpeech, listener)
+        if (nativeMimeType != null) {
+            val native = prepareNativeAudio(jobId, uri, nativeMimeType, usingMicrosoftSpeech, listener)
+            if (native != null) return native
         }
+        // Splitting works on decoded PCM even when the provider accepts the original format.
+        return prepareConvertedAudio(jobId, uri, mimeType, usingMicrosoftSpeech, nativeMimeType != null, listener)
     }
 
     /** Reads the first bytes of [uri]; an unreadable input yields none and fails later with its real error. */
@@ -114,19 +109,6 @@ class TranscriptionAudioPreparer @Inject constructor(
             ByteArray(0)
         } catch (_: SecurityException) {
             ByteArray(0)
-        }
-    }
-
-    /** Deletes a temporary file created by [prepare]; failures are logged and otherwise ignored. */
-    internal fun deleteTemporaryFile(file: File) {
-        val deleted = try {
-            file.delete()
-        } catch (error: SecurityException) {
-            Log.w(TAG, "Temporary audio cleanup was denied", error)
-            false
-        }
-        if (!deleted && file.exists()) {
-            Log.w(TAG, "Failed to delete temporary audio")
         }
     }
 
@@ -295,62 +277,54 @@ class TranscriptionAudioPreparer @Inject constructor(
         )
     }
 
+    /** Returns null when the inspected duration requires splitting. */
     private suspend fun prepareNativeAudio(
         jobId: Int,
         uri: Uri,
         inputMimeType: String,
         usingMicrosoftSpeech: Boolean,
         listener: AudioPreparationListener,
-    ): PreparedAudioInput = if (usingMicrosoftSpeech) {
-        val isOggOpus = inputMimeType == TranscriptionMimeSupport.MICROSOFT_SPEECH_OGG_OPUS_MIME_TYPE
-        val reusableLocalFile = reusableLocalFileForUri(uri)?.takeUnless { isOggOpus && hasInvalidTimestamps(it) }
-        if (reusableLocalFile != null) {
-            listener.onStatus(UserMessage(R.string.transcription_status_preparing_local_microsoft), 1f)
-            PreparedAudioInput.MicrosoftSpeech(
-                file = reusableLocalFile,
-                mimeType = inputMimeType,
-                inspection = inspectAudioFile(reusableLocalFile).also(::validateMicrosoftSpeechAudio),
-                tempFileToClean = null,
-            )
-        } else {
-            listener.onStatus(
-                UserMessage(R.string.transcription_status_copying_supported_microsoft, listOf(inputMimeType)),
-                0.5f,
-            )
-            listener.onNotification(UserMessage(R.string.transcription_notification_copying))
-            val tempFile = copyInputToTempFile(jobId, uri, correctTimestamps = isOggOpus)
-            listener.onStatus(UserMessage(R.string.transcription_status_preparing_upload_microsoft), 1f)
-            PreparedAudioInput.MicrosoftSpeech(
-                file = tempFile,
-                mimeType = inputMimeType,
-                inspection = inspectAudioFile(tempFile).also(::validateMicrosoftSpeechAudio),
-                tempFileToClean = tempFile,
-            )
-        }
-    } else {
-        val reusableLocalFile = reusableLocalFileForUri(uri)
-        if (reusableLocalFile != null) {
-            listener.onStatus(UserMessage(R.string.transcription_status_preparing_local_gemini), 1f)
-            PreparedAudioInput.Gemini(
-                file = reusableLocalFile.also(::validateMeasurableGeminiAudio),
-                mimeType = inputMimeType,
-                tempFileToClean = null,
-                durationUs = inspectDurationUsOrUnknown(reusableLocalFile),
-            )
-        } else {
-            listener.onStatus(
-                UserMessage(R.string.transcription_status_copying_supported_gemini, listOf(inputMimeType)),
-                0.5f,
-            )
-            listener.onNotification(UserMessage(R.string.transcription_notification_copying))
-            val tempFile = copyInputToTempFile(jobId, uri)
-            listener.onStatus(UserMessage(R.string.transcription_status_preparing_upload_gemini), 1f)
-            PreparedAudioInput.Gemini(
-                file = tempFile.also(::validateMeasurableGeminiAudio),
-                mimeType = inputMimeType,
-                tempFileToClean = tempFile,
-                durationUs = inspectDurationUsOrUnknown(tempFile),
-            )
+    ): PreparedAudioInput? {
+        val correctTimestamps = usingMicrosoftSpeech &&
+            inputMimeType == TranscriptionMimeSupport.MICROSOFT_SPEECH_OGG_OPUS_MIME_TYPE
+        val local = reusableLocalFileForUri(uri)?.takeUnless { correctTimestamps && hasInvalidTimestamps(it) }
+        var temporary: File? = null
+        var prepared = false
+        try {
+            val file = local ?: run {
+                val status = if (usingMicrosoftSpeech) {
+                    R.string.transcription_status_copying_supported_microsoft
+                } else {
+                    R.string.transcription_status_copying_supported_gemini
+                }
+                listener.onStatus(UserMessage(status, listOf(inputMimeType)), 0.5f)
+                listener.onNotification(UserMessage(R.string.transcription_notification_copying))
+                copyInputToTempFile(jobId, uri, correctTimestamps).also { temporary = it }
+            }
+            val inspection = withContext(ioDispatcher) {
+                if (usingMicrosoftSpeech) inspectAudioFile(file) else inspectGeminiAudio(file)
+            }
+            val policy = AudioChunkingPolicy.forProvider(usingMicrosoftSpeech)
+            if (policy.requiresChunking(inspection.durationUs)) return null
+
+            val status = when {
+                usingMicrosoftSpeech && local != null -> R.string.transcription_status_preparing_local_microsoft
+                usingMicrosoftSpeech -> R.string.transcription_status_preparing_upload_microsoft
+                local != null -> R.string.transcription_status_preparing_local_gemini
+                else -> R.string.transcription_status_preparing_upload_gemini
+            }
+            listener.onStatus(UserMessage(status), 1f)
+            val input = if (usingMicrosoftSpeech) {
+                validateMicrosoftSpeechAudio(inspection)
+                PreparedAudioInput.MicrosoftSpeech(file, inputMimeType, inspection, temporary)
+            } else {
+                validateGeminiAudioDuration(inspection.durationUs)
+                PreparedAudioInput.Gemini(file, inputMimeType, temporary, inspection.durationUs)
+            }
+            prepared = true
+            return input
+        } finally {
+            if (!prepared) temporary?.let(::deleteTemporaryFile)
         }
     }
 
@@ -358,7 +332,7 @@ class TranscriptionAudioPreparer @Inject constructor(
         OggOpusTimestamps.areInvalid(oggOpusFile)
     }
 
-    private suspend fun copyInputToTempFile(jobId: Int, uri: Uri, correctTimestamps: Boolean = false): File =
+    private suspend fun copyInputToTempFile(jobId: Int, uri: Uri, correctTimestamps: Boolean): File =
         withContext(ioDispatcher) {
             val tempFile = File.createTempFile(
                 "${QueuedAudioStore.DIRECT_FILE_PREFIX}$jobId",
@@ -393,8 +367,17 @@ class TranscriptionAudioPreparer @Inject constructor(
     } else {
         UserMessage(R.string.transcription_provider_gemini)
     }
+}
 
-    private companion object {
-        const val TAG = "TranscriptionAudioPrep"
+/** Deletes a temporary file created by [TranscriptionAudioPreparer.prepare]; failures are logged and otherwise ignored. */
+internal fun deleteTemporaryFile(file: File) {
+    val deleted = try {
+        file.delete()
+    } catch (error: SecurityException) {
+        Log.w("TranscriptionAudioPrep", "Temporary audio cleanup was denied", error)
+        false
+    }
+    if (!deleted && file.exists()) {
+        Log.w("TranscriptionAudioPrep", "Failed to delete temporary audio")
     }
 }

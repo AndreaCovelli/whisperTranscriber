@@ -64,11 +64,12 @@ class TranscriptionExecutionRunner @Inject constructor(
 
     internal suspend fun runJob(
         jobId: Int,
+        retryAudio: RetryAudio? = null,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
     ) = executionCoordinator.runSerialized(jobId) {
         val ownerId = executionCoordinator.ownerId()
         try {
-            runAttempt(jobId, ownerId, onProgressNotification)
+            runAttempt(jobId, ownerId, retryAudio, onProgressNotification)
         } catch (e: CancellationException) {
             // Claim acquisition may commit before Room resumes this coroutine.
             withContext(NonCancellable + ioDispatcher) {
@@ -83,6 +84,7 @@ class TranscriptionExecutionRunner @Inject constructor(
     private suspend fun runAttempt(
         jobId: Int,
         executionOwnerId: String,
+        retryAudio: RetryAudio?,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
     ) {
         backgroundShareNotifier.cancelBackgroundProcessing(jobId)
@@ -97,6 +99,7 @@ class TranscriptionExecutionRunner @Inject constructor(
 
         try {
             executeClaimedJob(
+                retryAudio = retryAudio,
                 job = job,
                 executionOwnerId = executionOwnerId,
                 postTranscriptionWorkSpec = postTranscriptionWorkSpec,
@@ -167,6 +170,7 @@ class TranscriptionExecutionRunner @Inject constructor(
         }
 
     private suspend fun executeClaimedJob(
+        retryAudio: RetryAudio?,
         job: TranscriptionJob,
         executionOwnerId: String,
         postTranscriptionWorkSpec: PostTranscriptionWorkSpec?,
@@ -219,15 +223,11 @@ class TranscriptionExecutionRunner @Inject constructor(
         }
 
         processSingleJob(
-            jobId = job.id,
+            job = job,
+            retryAudio = retryAudio,
             executionOwnerId = executionOwnerId,
             uri = stagedUri,
-            displayName = job.displayName,
-            inputMimeType = job.sourceMimeType?.lowercase(),
             providerExecution = providerExecution,
-            speakerDiarizationEnabled = job.speakerDiarizationEnabled,
-            hints = job.transcriptionHints(),
-            stagedFilePath = job.stagedFilePath,
             onProgressNotification = onProgressNotification,
         )
         backgroundShareNotifier.cancelBackgroundProcessing(job.id)
@@ -247,24 +247,22 @@ class TranscriptionExecutionRunner @Inject constructor(
     }
 
     private suspend fun processSingleJob(
-        jobId: Int,
+        job: TranscriptionJob,
+        retryAudio: RetryAudio?,
         executionOwnerId: String,
         uri: Uri,
-        displayName: String,
-        inputMimeType: String?,
         providerExecution: ProviderExecution,
-        speakerDiarizationEnabled: Boolean,
-        hints: TranscriptionHints,
-        stagedFilePath: String?,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
     ) {
+        val jobId = job.id
+        val displayName = job.displayName
         val usingMicrosoftSpeech = providerExecution is ProviderExecution.MicrosoftSpeech
         var preparedInput: PreparedAudioInput? = null
         try {
-            preparedInput = audioPreparer.prepare(
+            preparedInput = retryAudio?.take(job) ?: audioPreparer.prepare(
                 jobId = jobId,
                 uri = uri,
-                inputMimeType = inputMimeType,
+                inputMimeType = job.sourceMimeType?.lowercase(),
                 usingMicrosoftSpeech = usingMicrosoftSpeech,
                 listener = object : AudioPreparationListener {
                     override suspend fun onStatus(status: UserMessage, progress: Float?) {
@@ -289,38 +287,29 @@ class TranscriptionExecutionRunner @Inject constructor(
                     displayName = displayName,
                     preparedInput = input,
                     providerExecution = providerExecution,
-                    speakerDiarizationEnabled = speakerDiarizationEnabled,
-                    hints = hints,
+                    speakerDiarizationEnabled = job.speakerDiarizationEnabled,
+                    hints = job.transcriptionHints(),
                     part = part,
                     onSuccess = onSuccess,
                     onProgressNotification = onProgressNotification,
                 )
             }
-            val result = when (val input = preparedInput) {
+            val durationUs = preparedInput.durationUs
+            suspend fun save(result: TranscriptionData) = saveTranscript(job, executionOwnerId, durationUs, result)
+
+            when (val input = preparedInput) {
                 is PreparedAudioInput.Chunked -> transcribeParts(
                     jobId = jobId,
                     executionOwnerId = executionOwnerId,
                     input = input,
                     usingMicrosoftSpeech = usingMicrosoftSpeech,
-                    speakerDiarizationEnabled = speakerDiarizationEnabled,
+                    speakerDiarizationEnabled = job.speakerDiarizationEnabled,
                     transcribeInput = transcribeInput,
-                )
+                ).let { save(it) }
 
-                else -> transcribeInput(input, null) {}
+                else -> transcribeInput(input, null, ::save)
             }
-            val transcript = result.copy(
-                text = result.text.ifBlank { applicationContext.getString(R.string.transcription_no_text_found) },
-            )
-            val recording = RecordingDetails(
-                durationMs = preparedInput.durationUs.coerceAtLeast(0) / MICROSECONDS_PER_MILLISECOND,
-                sourceSizeBytes = stagedFilePath?.let { path ->
-                    withContext(ioDispatcher) { File(path).length() }
-                } ?: 0,
-            )
-            requireOwnedUpdate(
-                repository.persistCompletedTranscription(jobId, executionOwnerId, displayName, transcript, recording),
-            )
-            queuedAudioStore.deleteStagedFile(stagedFilePath)
+            queuedAudioStore.deleteStagedFile(job.stagedFilePath)
             requireOwnedUpdate(repository.clearStagedFilePath(jobId, executionOwnerId))
             resumePostTranscriptionWork(
                 jobId = jobId,
@@ -328,9 +317,36 @@ class TranscriptionExecutionRunner @Inject constructor(
                 displayName = displayName,
                 onProgressNotification = onProgressNotification,
             )
+        } catch (error: TransientWorkException) {
+            if (preparedInput != null && job.retryCount < MAX_AUTOMATIC_RETRY_ATTEMPTS &&
+                retryAudio?.keep(jobId, preparedInput) == true
+            ) {
+                preparedInput = null
+            }
+            throw error
         } finally {
-            preparedInput?.tempFileToClean?.let(audioPreparer::deleteTemporaryFile)
+            preparedInput?.tempFileToClean?.let(::deleteTemporaryFile)
         }
+    }
+
+    private suspend fun saveTranscript(
+        job: TranscriptionJob,
+        executionOwnerId: String,
+        durationUs: Long,
+        result: TranscriptionData,
+    ) {
+        val transcript = result.copy(
+            text = result.text.ifBlank { applicationContext.getString(R.string.transcription_no_text_found) },
+        )
+        val recording = RecordingDetails(
+            durationMs = durationUs.coerceAtLeast(0) / MICROSECONDS_PER_MILLISECOND,
+            sourceSizeBytes = job.stagedFilePath?.let { path ->
+                withContext(ioDispatcher) { File(path).length() }
+            } ?: 0,
+        )
+        requireOwnedUpdate(
+            repository.persistCompletedTranscription(job.id, executionOwnerId, job.displayName, transcript, recording),
+        )
     }
 
     // Parts run one at a time so only one extracted part file exists beside the converted recording.
@@ -350,7 +366,7 @@ class TranscriptionExecutionRunner @Inject constructor(
                     requireOwnedUpdate(repository.saveTranscribedPart(jobId, executionOwnerId, chunk, data))
                 }
             } finally {
-                partInput.tempFileToClean?.let(audioPreparer::deleteTemporaryFile)
+                partInput.tempFileToClean?.let(::deleteTemporaryFile)
             }
         }
         return combinePartTranscriptions(

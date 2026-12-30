@@ -40,6 +40,7 @@ internal class RepairTestFixture(
     context: Context,
     queryCallback: RoomDatabase.QueryCallback? = null,
     val settings: ApiKeyManager = ApiKeyManager(context),
+    httpClient: OkHttpClient = OkHttpClient(),
 ) : AutoCloseable {
     val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).apply {
         if (queryCallback != null) setQueryCallback(queryCallback, Runnable::run)
@@ -55,7 +56,6 @@ internal class RepairTestFixture(
     val publisher = StoredResultPublisher(db, notifier)
     val audioStore = QueuedAudioStore(context, Dispatchers.IO)
     val scheduler = FakeQueueScheduler()
-    private val httpClient = OkHttpClient()
     private val clients = DefaultGenAiClientFactory(httpClient)
     val summaryService = SummarizationService(
         settings,
