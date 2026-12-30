@@ -24,7 +24,6 @@ import com.andreacovelli.whispertranscriber.transcription.parseTranscriptTextVal
 import com.andreacovelli.whispertranscriber.transcription.resolveMicrosoftSpeechErrorMessage
 import com.andreacovelli.whispertranscriber.ui.components.configuredCustomModelLabel
 import com.andreacovelli.whispertranscriber.ui.components.providerFamilyLabel
-import com.andreacovelli.whispertranscriber.ui.components.providerFamilyLabelForModel
 import com.andreacovelli.whispertranscriber.ui.main.TranscriptionJobState
 import com.andreacovelli.whispertranscriber.ui.screens.BatchProgressState
 import com.andreacovelli.whispertranscriber.ui.screens.buildBatchProgressState
@@ -124,26 +123,31 @@ class TranscriptionPresentationTest {
     }
 
     @Test
-    fun providerFamilyLabelForModel_returnsKnownProviderLabelForBuiltInModel() {
-        assertEquals(R.string.provider_option_flash, providerFamilyLabelForModel("gemini-flash-latest"))
-    }
-
-    @Test
-    fun providerFamilyLabelForModel_classifiesVersionedFlashModelsAsGeminiFlash() {
-        assertEquals(R.string.provider_option_flash, providerFamilyLabelForModel("gemini-2.5-flash-preview-04-17"))
-    }
-
-    @Test
-    fun providerFamilyLabelForModel_classifiesVersionedFlashLiteModelsAsGeminiFlashLite() {
-        assertEquals(
-            R.string.provider_option_flash_lite,
-            providerFamilyLabelForModel("gemini-2.0-flash-lite-preview"),
+    fun providerFamilyLabel_namesTheFamilyOfTheModelThatMadeTheResult() {
+        val labels = mapOf(
+            "gemini-helium" to R.string.provider_option_helium,
+            "gemini-3.8-flash" to R.string.provider_label_gemini_flash,
+            "gemini-flash-latest" to R.string.provider_label_gemini_flash,
+            "gemini-2.0-flash-lite-preview" to R.string.provider_option_flash_lite,
         )
+
+        labels.forEach { (model, label) ->
+            assertEquals(model, label, providerFamilyLabel(TranscriptionProvider.GEMINI_FLASH, model))
+        }
+        assertEquals(
+            R.string.provider_label_gemini_pro,
+            providerFamilyLabel(TranscriptionProvider.GEMINI_PRO, "gemini-3.1-pro-preview"),
+        )
+        assertEquals(R.string.provider_option_neon, providerFamilyLabel(null, "gemini-4-neon"))
     }
 
     @Test
-    fun providerFamilyLabelForModel_returnsGeminiCustomForUnknownModel() {
-        assertEquals(R.string.provider_label_gemini_custom, providerFamilyLabelForModel("gemini-experimental-foo"))
+    fun providerFamilyLabel_fallsBackToTheProviderForAnUnknownModel() {
+        assertEquals(
+            R.string.provider_option_helium,
+            providerFamilyLabel(TranscriptionProvider.GEMINI_FLASH, "gemini-experimental-foo"),
+        )
+        assertEquals(R.string.provider_label_gemini_custom, providerFamilyLabel(null, "gemini-experimental-foo"))
     }
 
     @Test
@@ -253,6 +257,18 @@ class TranscriptionPresentationTest {
                 400,
                 """{"code":"InvalidRequest","message":"Audio format not supported.",""" +
                     """"innerError":{"code":"InvalidAudioFormat","message":"Unsupported format."}}""",
+            ),
+        )
+    }
+
+    @Test
+    fun resolveMicrosoftSpeechErrorMessage_mapsModelErrorAfterItsTextPrefix() {
+        assertEquals(
+            UserMessage(R.string.microsoft_speech_audio_format_unsupported),
+            resolveMicrosoftSpeechErrorMessage(
+                400,
+                "MAI service returned an error: BadRequest - " +
+                    """{"error":{"code":"invalid_audio","message":"Invalid or unsupported audio format."}}""",
             ),
         )
     }

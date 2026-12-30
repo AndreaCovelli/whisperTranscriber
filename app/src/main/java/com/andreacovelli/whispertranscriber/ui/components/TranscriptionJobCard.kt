@@ -89,7 +89,10 @@ private fun JobHeader(job: TranscriptionJobState, onRemove: () -> Unit) {
 @Composable
 private fun JobSecondaryText(job: TranscriptionJobState) {
     val details = listOfNotNull(
-        stringResource(R.string.job_provider_label, stringResource(providerFamilyLabel(job.provider))),
+        stringResource(
+            R.string.job_provider_label,
+            stringResource(providerFamilyLabel(job.provider, job.model.ifBlank { job.requestedModel })),
+        ),
         job.language.takeIf(String::isNotBlank)?.let { stringResource(R.string.job_language_label, it) },
         if (job.model.isNotBlank()) {
             stringResource(R.string.job_model_label, job.model)

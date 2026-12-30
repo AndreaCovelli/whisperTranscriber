@@ -7,7 +7,7 @@ Share one or more audio files from a file manager or audio player, pick them in 
 
 ## Features
 
-- **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2.5 or Gemini (Flash Lite, Flash, Pro, or a custom model)
+- **Multi-provider transcription** — choose between Microsoft MAI Transcribe 2.5 or Gemini (Flash Lite, Helium, Neon, or a custom model)
 - **In-app recording** — record from the microphone, including with the screen off; the recording is saved as Ogg-Opus to `Recordings/WhisperTranscriber` and queued for transcription, and one cut off by a crash or restart is recovered when the app next starts
 - **Batch processing** — share multiple audio files at once; jobs are staged locally, queued, and processed sequentially
 - **Long recordings** — audio longer than a provider handles well in one request is split at pauses and transcribed in parts
@@ -61,7 +61,8 @@ Install JDK 21 (`mise install` provides the pinned one) and the Android SDK (pla
 a local, untracked `local.properties`. Use the checked-in wrapper. Run only one
 Gradle invocation at a time in this workspace.
 
-The APK will be written to `app/build/outputs/apk/debug/`.
+The APK will be written to `app/build/outputs/apk/debug/`. Debug builds use the application ID
+`com.andreacovelli.whispertranscriber.debug`, so they install next to a released version and keep their own data.
 
 ### 3. Run tests
 
@@ -248,7 +249,9 @@ If the selected provider does not natively support the file's MIME type, `Hardwa
 | **Auto-converted** | Other accepted audio shares are converted to 16 kHz mono WAV when Android can decode them |
 
 Microsoft accepts the WAV MIME types above, but the app re-encodes them before
-upload. Ogg files with Vorbis audio are converted for Microsoft. Share intake accepts supported audio extensions (`aac`, `aif`, `aiff`, `amr`,
+upload. On some devices, Android's recorder writes Ogg-Opus timestamps that Microsoft rejects,
+so the app corrects them in the uploaded copy, without changing the audio. Ogg files with Vorbis
+audio are converted for Microsoft. Share intake accepts supported audio extensions (`aac`, `aif`, `aiff`, `amr`,
 `flac`, `m4a`, `mp3`, `mp4`, `oga`, `ogg`, `opus`, `wav`, `wave`, `webm`); conversion
 still depends on the device's decoder support.
 

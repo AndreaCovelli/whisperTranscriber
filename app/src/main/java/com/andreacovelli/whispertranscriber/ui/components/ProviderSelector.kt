@@ -83,12 +83,12 @@ fun ProviderSelector(
                     onClick = { onSelect(TranscriptionProvider.GEMINI_FLASH_LITE) },
                 )
                 ProviderRadioOption(
-                    text = stringResource(R.string.provider_option_flash),
+                    text = stringResource(R.string.provider_option_helium),
                     isSelected = selected == TranscriptionProvider.GEMINI_FLASH,
                     onClick = { onSelect(TranscriptionProvider.GEMINI_FLASH) },
                 )
                 ProviderRadioOption(
-                    text = stringResource(R.string.provider_option_pro),
+                    text = stringResource(R.string.provider_option_neon),
                     isSelected = selected == TranscriptionProvider.GEMINI_PRO,
                     onClick = { onSelect(TranscriptionProvider.GEMINI_PRO) },
                 )

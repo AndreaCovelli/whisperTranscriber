@@ -20,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,8 +106,9 @@ class AudioChunkPreparationInstrumentedTest {
     }
 
     @Test
-    fun prepare_uploadsOggOpusToMicrosoftWithoutConverting() = runBlocking {
+    fun prepare_correctsTheTimestampsOfAndroidOggOpusForMicrosoft() = runBlocking {
         val source = File.createTempFile("opus_source_", ".ogg", context.cacheDir)
+        var prepared: PreparedAudioInput.MicrosoftSpeech? = null
         try {
             writeEncodedAudio(
                 file = source,
@@ -117,9 +117,11 @@ class AudioChunkPreparationInstrumentedTest {
                 muxerFormat = MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG,
                 sampleRate = 48_000,
                 channelCount = 1,
+                packetDurationUs = 20_000,
             )
+            assertFalse(hasValidFirstAudioPage(source))
 
-            val prepared = preparer.prepare(
+            prepared = preparer.prepare(
                 jobId = 7,
                 uri = Uri.fromFile(source),
                 inputMimeType = "audio/opus",
@@ -127,12 +129,33 @@ class AudioChunkPreparationInstrumentedTest {
                 listener = NoOpPreparationListener,
             ) as PreparedAudioInput.MicrosoftSpeech
 
-            assertEquals(source, prepared.file)
             assertEquals("audio/ogg", prepared.mimeType)
-            assertNull(prepared.tempFileToClean)
+            assertTrue(hasValidFirstAudioPage(prepared.file))
+            assertEquals(source.length(), prepared.file.length())
+            assertTrue(prepared.inspection.durationUs in 1_900_000L..2_100_000L)
+            assertEquals(prepared.file, prepared.tempFileToClean)
+            assertTrue(source.exists())
         } finally {
+            prepared?.tempFileToClean?.let(preparer::deleteTemporaryFile)
             source.delete()
         }
+    }
+
+    /** Whether the first audio page ends no earlier than the 20 ms packets completed on it, as RFC 7845 requires. */
+    private fun hasValidFirstAudioPage(file: File): Boolean {
+        val ogg = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        // The first two pages hold the Opus headers.
+        repeat(2) { ogg.position(ogg.position() + pageSize(ogg)) }
+        val page = ogg.position()
+        val completedPackets = segmentSizes(ogg).count { it < 255 }
+        return ogg.getLong(page + 6) >= completedPackets * 960L
+    }
+
+    private fun pageSize(ogg: ByteBuffer): Int = segmentSizes(ogg).let { sizes -> 27 + sizes.size + sizes.sum() }
+
+    private fun segmentSizes(ogg: ByteBuffer): List<Int> {
+        val count = ogg.get(ogg.position() + 26).toInt() and 0xFF
+        return List(count) { index -> ogg.get(ogg.position() + 27 + index).toInt() and 0xFF }
     }
 
     private object NoOpPreparationListener : AudioPreparationListener {

@@ -84,6 +84,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Installs next to the released app, which has another signing key.
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

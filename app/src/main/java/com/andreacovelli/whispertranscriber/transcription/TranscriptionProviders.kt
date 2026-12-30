@@ -345,7 +345,9 @@ private val MICROSOFT_SPEECH_ERROR_MESSAGES: Map<String, UserMessage> = buildMap
     val languageUnsupported = UserMessage(R.string.microsoft_speech_language_unsupported)
     val modelUnavailable = UserMessage(R.string.microsoft_speech_model_unavailable)
     val accessDenied = UserMessage(R.string.microsoft_speech_access_denied)
-    listOf("InvalidAudioFormat", "UnsupportedMediaType", "BadChannelConfiguration").forEach { put(it, audioFormat) }
+    // MAI-Transcribe reports "invalid_audio"; the other codes come from the Speech service in front of it.
+    listOf("InvalidAudioFormat", "UnsupportedMediaType", "BadChannelConfiguration", "invalid_audio")
+        .forEach { put(it, audioFormat) }
     put("EmptyAudioFile", UserMessage(R.string.microsoft_speech_audio_empty))
     put("AudioLengthLimitExceeded", UserMessage(R.string.microsoft_speech_audio_too_long))
     listOf("NoLanguageIdentified", "MultipleLanguagesIdentified").forEach { put(it, languageNotIdentified) }
@@ -362,11 +364,12 @@ internal data class MicrosoftSpeechServiceError(val codes: List<String>, val mes
 
 /**
  * Reads the error in a Microsoft Speech response body, or null when the body is not a JSON error. The
- * transcription API returns the error object at the top level, while gateway errors wrap it in "error".
+ * transcription API returns the error object at the top level, while gateway errors wrap it in "error". Errors
+ * from the MAI model are wrapped too, and follow a plain-text prefix.
  */
 internal fun parseMicrosoftSpeechServiceError(bodyText: String): MicrosoftSpeechServiceError? {
     val body = try {
-        JSONObject(bodyText)
+        JSONObject(bodyText.substring(bodyText.indexOf('{').coerceAtLeast(0)))
     } catch (_: JSONException) {
         return null
     }

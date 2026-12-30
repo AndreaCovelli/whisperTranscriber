@@ -2,9 +2,13 @@ package com.andreacovelli.whispertranscriber.ui.reader
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.recalculateWindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -46,10 +50,12 @@ internal fun ListWithReader(
         // Shows between the panes.
         modifier = Modifier.background(MaterialTheme.colorScheme.background),
         listPane = {
-            AnimatedPane(Modifier.recalculateWindowInsets()) { list { SnackbarHost(snackbarHostState) } }
+            AnimatedPane(Modifier.besideOtherPane(navigator, WindowInsetsSides.End)) {
+                list { SnackbarHost(snackbarHostState) }
+            }
         },
         detailPane = {
-            AnimatedPane(Modifier.recalculateWindowInsets()) {
+            AnimatedPane(Modifier.besideOtherPane(navigator, WindowInsetsSides.Start)) {
                 val request = navigator.readerRequest
                 if (request == null) {
                     ReaderPlaceholder()
@@ -67,6 +73,14 @@ internal fun ListWithReader(
         },
     )
 }
+
+/**
+ * Leaves out the insets on [side], where this pane meets the other one instead of the window's edge.
+ * `recalculateWindowInsets` would follow the pane's position, and squeeze its content while it slides away.
+ */
+@Composable
+private fun Modifier.besideOtherPane(navigator: ReaderNavigator, side: WindowInsetsSides): Modifier =
+    if (navigator.showsBothPanes) consumeWindowInsets(WindowInsets.safeDrawing.only(side)) else this
 
 // The offer outlives this screen, so another one shows it again after navigation or rotation.
 @Composable
