@@ -12,6 +12,7 @@ import com.andreacovelli.whispertranscriber.media.AudioChunk
 import com.andreacovelli.whispertranscriber.media.CONVERTED_AUDIO_SAMPLE_RATE
 import com.andreacovelli.whispertranscriber.media.ConversionOutputStorage
 import com.andreacovelli.whispertranscriber.media.HardwareAudioConverter
+import com.andreacovelli.whispertranscriber.media.OggOpusTimestamps
 import com.andreacovelli.whispertranscriber.media.PCM16_BYTES_PER_SAMPLE
 import com.andreacovelli.whispertranscriber.media.Pcm16MonoWavFile
 import com.andreacovelli.whispertranscriber.media.Pcm16WavWriter
@@ -301,7 +302,8 @@ class TranscriptionAudioPreparer @Inject constructor(
         usingMicrosoftSpeech: Boolean,
         listener: AudioPreparationListener,
     ): PreparedAudioInput = if (usingMicrosoftSpeech) {
-        val reusableLocalFile = reusableLocalFileForUri(uri)
+        val isOggOpus = inputMimeType == TranscriptionMimeSupport.MICROSOFT_SPEECH_OGG_OPUS_MIME_TYPE
+        val reusableLocalFile = reusableLocalFileForUri(uri)?.takeUnless { isOggOpus && hasInvalidTimestamps(it) }
         if (reusableLocalFile != null) {
             listener.onStatus(UserMessage(R.string.transcription_status_preparing_local_microsoft), 1f)
             PreparedAudioInput.MicrosoftSpeech(
@@ -316,7 +318,7 @@ class TranscriptionAudioPreparer @Inject constructor(
                 0.5f,
             )
             listener.onNotification(UserMessage(R.string.transcription_notification_copying))
-            val tempFile = copyInputToTempFile(jobId, uri)
+            val tempFile = copyInputToTempFile(jobId, uri, correctTimestamps = isOggOpus)
             listener.onStatus(UserMessage(R.string.transcription_status_preparing_upload_microsoft), 1f)
             PreparedAudioInput.MicrosoftSpeech(
                 file = tempFile,
@@ -352,25 +354,31 @@ class TranscriptionAudioPreparer @Inject constructor(
         }
     }
 
-    private suspend fun copyInputToTempFile(jobId: Int, uri: Uri): File = withContext(ioDispatcher) {
-        val tempFile = File.createTempFile(
-            "${QueuedAudioStore.DIRECT_FILE_PREFIX}$jobId",
-            ".tmp",
-            applicationContext.cacheDir,
-        )
-        var copied = false
-        try {
-            applicationContext.contentResolver.openInputStream(uri)?.use { input ->
-                tempFile.outputStream().use(input::copyTo)
-            } ?: throw IOException("Failed to read input audio file.")
-            copied = true
-            tempFile
-        } finally {
-            if (!copied) {
-                deleteTemporaryFile(tempFile)
+    private suspend fun hasInvalidTimestamps(oggOpusFile: File): Boolean = withContext(ioDispatcher) {
+        OggOpusTimestamps.areInvalid(oggOpusFile)
+    }
+
+    private suspend fun copyInputToTempFile(jobId: Int, uri: Uri, correctTimestamps: Boolean = false): File =
+        withContext(ioDispatcher) {
+            val tempFile = File.createTempFile(
+                "${QueuedAudioStore.DIRECT_FILE_PREFIX}$jobId",
+                ".tmp",
+                applicationContext.cacheDir,
+            )
+            var copied = false
+            try {
+                applicationContext.contentResolver.openInputStream(uri)?.use { input ->
+                    tempFile.outputStream().use(input::copyTo)
+                } ?: throw IOException("Failed to read input audio file.")
+                if (correctTimestamps && OggOpusTimestamps.areInvalid(tempFile)) OggOpusTimestamps.correct(tempFile)
+                copied = true
+                tempFile
+            } finally {
+                if (!copied) {
+                    deleteTemporaryFile(tempFile)
+                }
             }
         }
-    }
 
     private fun reusableLocalFileForUri(uri: Uri): File? {
         if (!uri.scheme.equals("file", ignoreCase = true)) return null

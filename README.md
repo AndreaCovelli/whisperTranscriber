@@ -248,7 +248,9 @@ If the selected provider does not natively support the file's MIME type, `Hardwa
 | **Auto-converted** | Other accepted audio shares are converted to 16 kHz mono WAV when Android can decode them |
 
 Microsoft accepts the WAV MIME types above, but the app re-encodes them before
-upload. Ogg files with Vorbis audio are converted for Microsoft. Share intake accepts supported audio extensions (`aac`, `aif`, `aiff`, `amr`,
+upload. Android's recorder writes Ogg-Opus timestamps that Microsoft rejects, so the app
+corrects them in the uploaded copy, without changing the audio. Ogg files with Vorbis
+audio are converted for Microsoft. Share intake accepts supported audio extensions (`aac`, `aif`, `aiff`, `amr`,
 `flac`, `m4a`, `mp3`, `mp4`, `oga`, `ogg`, `opus`, `wav`, `wave`, `webm`); conversion
 still depends on the device's decoder support.
 

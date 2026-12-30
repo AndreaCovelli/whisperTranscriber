@@ -28,6 +28,9 @@ internal object TranscriptionMimeSupport {
 
     val microsoftSpeechWavReencodeMimeTypes = wavMimeTypes
 
+    /** The type Ogg files with Opus audio are uploaded to Microsoft under. */
+    const val MICROSOFT_SPEECH_OGG_OPUS_MIME_TYPE = "audio/ogg"
+
     /** Leading bytes needed to recognize a container, and the codec of an Ogg stream. */
     const val CONTAINER_SIGNATURE_BYTES = 36
 
@@ -57,7 +60,7 @@ internal object TranscriptionMimeSupport {
      */
     fun nativeUploadMimeType(mimeType: String?, header: ByteArray, usingMicrosoftSpeech: Boolean): String? = when {
         !usingMicrosoftSpeech -> mimeType?.takeIf { it in geminiNativeUploadMimeTypes }
-        isOggOpus(header) -> "audio/ogg"
+        isOggOpus(header) -> MICROSOFT_SPEECH_OGG_OPUS_MIME_TYPE
         mimeType in microsoftSpeechWavReencodeMimeTypes -> null
         else -> mimeType?.takeIf { it in microsoftSpeechNativeUploadMimeTypes }
     }

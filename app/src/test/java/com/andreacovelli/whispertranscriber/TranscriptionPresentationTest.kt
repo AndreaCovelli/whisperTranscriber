@@ -266,6 +266,18 @@ class TranscriptionPresentationTest {
     }
 
     @Test
+    fun resolveMicrosoftSpeechErrorMessage_mapsModelErrorAfterItsTextPrefix() {
+        assertEquals(
+            UserMessage(R.string.microsoft_speech_audio_format_unsupported),
+            resolveMicrosoftSpeechErrorMessage(
+                400,
+                "MAI service returned an error: BadRequest - " +
+                    """{"error":{"code":"invalid_audio","message":"Invalid or unsupported audio format."}}""",
+            ),
+        )
+    }
+
+    @Test
     fun resolveMicrosoftSpeechErrorMessage_prefersMostDetailedKnownCode() {
         assertEquals(
             UserMessage(R.string.microsoft_speech_language_not_identified),
