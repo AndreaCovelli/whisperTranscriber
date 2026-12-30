@@ -128,13 +128,13 @@ class TranscriptionRepositoryInstrumentedTest {
     }
 
     @Test
-    fun jobProjection_includesTheSavedTranscriptAndItsSummaryAttempt() = runBlocking {
+    fun jobProjection_limitsPreviewsAndIncludesTheSummaryAttempt() = runBlocking {
         val historyId = historyRepository.insert(
             TranscriptionHistory(
-                text = "Authoritative transcript",
+                text = "\n  " + "x".repeat(10_000),
                 language = "en",
                 model = "gemini-2.5-flash",
-                summary = "Authoritative summary",
+                summary = "s".repeat(5_000),
                 displayName = "meeting.wav",
             ),
         )
@@ -153,8 +153,9 @@ class TranscriptionRepositoryInstrumentedTest {
 
         val projected = repository.jobsState.first().single { it.job.id == jobId }
 
-        assertEquals("Authoritative transcript", projected.history?.text)
-        assertEquals("Authoritative summary", projected.history?.summary)
+        assertEquals("x".repeat(400), projected.history?.text)
+        assertEquals("s".repeat(400), projected.history?.summary)
+        assertEquals(10_003, historyRepository.getById(historyId)?.text?.length)
         assertEquals("attempt-1", projected.summaryAttempt?.attemptId)
         assertFalse(checkNotNull(projected.summaryAttempt).isRunning)
     }

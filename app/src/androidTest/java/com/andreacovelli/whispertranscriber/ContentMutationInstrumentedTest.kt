@@ -121,7 +121,7 @@ class ContentMutationInstrumentedTest {
         assertEquals(JOB_STATUS_CLEARED, job.status)
         assertEquals(0f, job.progress)
         fixture.publisher.publish(jobId, BackgroundShareResultKind.SUMMARY)
-        assertFalse(fixture.notifier.showCachedResultPage(jobId, BackgroundShareResultKind.SUMMARY, 0))
+        assertFalse(checkNotNull(fixture.repository.getJob(jobId)).notifyResult)
     }
 
     @Test
@@ -137,7 +137,7 @@ class ContentMutationInstrumentedTest {
         val history = checkNotNull(fixture.history.getById(historyId))
         assertEquals("Transcript", history.text)
         assertEquals("", history.summary)
-        assertFalse(fixture.notifier.showCachedResultPage(jobId, BackgroundShareResultKind.SUMMARY, 0))
+        assertFalse(checkNotNull(fixture.repository.getJob(jobId)).notifyResult)
     }
 
     @Test

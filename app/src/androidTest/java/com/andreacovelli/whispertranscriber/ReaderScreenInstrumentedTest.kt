@@ -27,11 +27,11 @@ import com.andreacovelli.whispertranscriber.ui.reader.ReaderMsg
 import com.andreacovelli.whispertranscriber.ui.reader.ReaderReducer
 import com.andreacovelli.whispertranscriber.ui.reader.ReaderRequest
 import com.andreacovelli.whispertranscriber.ui.reader.ReaderScreen
+import com.andreacovelli.whispertranscriber.ui.reader.ReaderSearch
 import com.andreacovelli.whispertranscriber.ui.reader.ReaderViewState
 import com.andreacovelli.whispertranscriber.ui.reader.SummaryProgress
 import com.andreacovelli.whispertranscriber.ui.reader.TranscriptEditor
 import com.andreacovelli.whispertranscriber.ui.reader.buildReaderUiState
-import com.andreacovelli.whispertranscriber.ui.reader.findMatches
 import com.andreacovelli.whispertranscriber.ui.reader.splitIntoBlocks
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -233,7 +233,11 @@ class ReaderScreenInstrumentedTest {
             val shown = content
             MaterialTheme {
                 ReaderScreen(
-                    state = buildReaderUiState(shown, findMatches(shown ?: initial, query), view),
+                    state = buildReaderUiState(
+                        shown,
+                        ReaderSearch().update((shown ?: initial).item, query).matches,
+                        view,
+                    ),
                     openedAt = request.openedAt,
                     showBack = true,
                     dispatch = {

@@ -210,6 +210,37 @@ class SecurityBoundaryTest {
     }
 
     @Test
+    fun sharedAudioCopy_checksSpaceInBatchesAndAfterTheFinalWrite() {
+        val audio = ByteArray(2 * 1024 * 1024)
+        var checks = 0
+        val output = ByteArrayOutputStream()
+        assertThrows(IOException::class.java) {
+            copySharedAudioWithLimits(ByteArrayInputStream(audio), output, 0, {
+                checks++
+                if (output.size() == audio.size) 0L else Long.MAX_VALUE
+            })
+        }
+        assertEquals(audio.size, output.size())
+        assertEquals(3, checks)
+    }
+
+    @Test
+    fun sharedAudioCopy_stopsBeforeUsingTheReserve() {
+        val output = ByteArrayOutputStream()
+        val audio = ByteArray(DEFAULT_BUFFER_SIZE + 1)
+        assertThrows(IOException::class.java) {
+            copySharedAudioWithLimits(
+                ByteArrayInputStream(audio),
+                output,
+                0,
+                { DEFAULT_BUFFER_SIZE + 64L - output.size() },
+                minFreeBytes = 64L,
+            )
+        }
+        assertEquals(DEFAULT_BUFFER_SIZE, output.size())
+    }
+
+    @Test
     fun shareMetadata_rejectsNonAudioAndMoreThanTenFiles() {
         requireAcceptedSharedAudio("audio/wav", "recording.wav", "content://share/1")
         requireAcceptedSharedAudio(null, "recording.flac", "content://share/2")

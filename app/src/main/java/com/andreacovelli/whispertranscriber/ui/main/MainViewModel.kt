@@ -153,20 +153,6 @@ class MainViewModel @Inject constructor(
                 }.collect { summary -> reduce(MainMsg.ProviderSummaryChanged(summary)) }
             }
             launch {
-                combine(
-                    repository.jobsState,
-                    undoableHistory.deletedIds,
-                    ::buildJobPresentationState,
-                ).flowOn(ioDispatcher).collect { presentationState ->
-                    reduce(
-                        MainMsg.JobPresentationChanged(
-                            jobs = presentationState.jobs,
-                            batchProgressState = presentationState.batchProgressState,
-                        ),
-                    )
-                }
-            }
-            launch {
                 settings.confirmFileRemovalFlow.collect { reduce(MainMsg.ConfirmFileRemovalChanged(it)) }
             }
             launch {
@@ -175,6 +161,26 @@ class MainViewModel @Inject constructor(
             launch {
                 audioRecorder.outcomes.collect(::handleRecordingOutcome)
             }
+        }
+    }
+
+    internal suspend fun observeJobs() {
+        try {
+            combine(
+                repository.jobsState,
+                undoableHistory.deletedIds,
+                ::buildJobPresentationState,
+            ).flowOn(ioDispatcher).collect { presentationState ->
+                reduce(
+                    MainMsg.JobPresentationChanged(
+                        jobs = presentationState.jobs,
+                        batchProgressState = presentationState.batchProgressState,
+                    ),
+                )
+            }
+        } finally {
+            // A notification may open a job created while the screen was stopped.
+            reduce(MainMsg.JobObservationStopped)
         }
     }
 

@@ -14,6 +14,8 @@ internal const val MAX_SHARED_BATCH_BYTES = 500_000_000L
 internal const val MAX_NONTERMINAL_JOBS = 50
 internal const val MIN_FREE_BYTES_AFTER_COPY = 64L * 1024L * 1024L
 
+private const val SPACE_CHECK_INTERVAL = 1024L * 1024L
+
 private val acceptedAudioExtensions = setOf(
     "aac",
     "aif",
@@ -69,6 +71,7 @@ internal fun copySharedAudioWithLimits(
     require(batchBytesBeforeCopy in 0..maxBatchBytes)
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     var fileBytes = 0L
+    var remainingBudget = 0L
     while (true) {
         checkCancellation()
         val count = input.read(buffer)
@@ -82,14 +85,22 @@ internal fun copySharedAudioWithLimits(
                 throw UserFacingIOException(UserMessage(R.string.share_batch_too_large))
             }
             checkCancellation()
-            output.write(buffer, 0, count)
-            if (availableBytes() < minFreeBytes) {
-                throw UserFacingIOException(UserMessage(R.string.share_insufficient_storage))
+            // Check more often near the reserve, and recheck after the last write for concurrent disk use.
+            if (remainingBudget < count) {
+                remainingBudget = minOf(SPACE_CHECK_INTERVAL, availableBytes() - minFreeBytes)
+                if (remainingBudget < count) {
+                    throw UserFacingIOException(UserMessage(R.string.share_insufficient_storage))
+                }
             }
+            output.write(buffer, 0, count)
+            remainingBudget -= count
         }
     }
     if (fileBytes == 0L) {
         throw UserFacingIOException(UserMessage(R.string.share_file_empty))
+    }
+    if (availableBytes() < minFreeBytes) {
+        throw UserFacingIOException(UserMessage(R.string.share_insufficient_storage))
     }
     return fileBytes
 }

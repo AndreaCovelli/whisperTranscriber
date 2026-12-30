@@ -5,6 +5,7 @@ import com.andreacovelli.whispertranscriber.R
 import com.andreacovelli.whispertranscriber.UserMessage
 import com.andreacovelli.whispertranscriber.background.BackgroundShareNotifier
 import com.andreacovelli.whispertranscriber.data.TranscriptionJob
+import com.andreacovelli.whispertranscriber.transcription.RetryAudio
 import com.andreacovelli.whispertranscriber.transcription.TranscriptionExecutionRunner
 import com.andreacovelli.whispertranscriber.transcription.TranscriptionRepository
 import javax.inject.Inject
@@ -69,6 +70,7 @@ class TranscriptionQueueRunner @Inject constructor(
         executionCoordinator.awaitRecovery()
         runMutex.withLock {
             stateMutex.withLock { running = true }
+            val retryAudio = RetryAudio()
             var emptied = false
             try {
                 while (true) {
@@ -77,9 +79,10 @@ class TranscriptionQueueRunner @Inject constructor(
                         emptied = true
                         break
                     }
-                    runJob(job, onProgressNotification)
+                    runJob(job, retryAudio, onProgressNotification)
                 }
             } finally {
+                retryAudio.close()
                 if (!emptied) {
                     // Android keeps the entry of a run it stopped, but not of one that failed.
                     val failed = currentCoroutineContext().isActive
@@ -106,10 +109,11 @@ class TranscriptionQueueRunner @Inject constructor(
     @Suppress("TooGenericExceptionCaught") // One file's failure must not keep the others from running.
     private suspend fun runJob(
         job: TranscriptionJob,
+        retryAudio: RetryAudio,
         onProgressNotification: suspend (jobId: Int, displayName: String, progressText: UserMessage) -> Unit,
     ) {
         try {
-            executionRunner.runJob(job.id, onProgressNotification)
+            executionRunner.runJob(job.id, retryAudio, onProgressNotification)
         } catch (_: CancellationException) {
             // Either the whole run was stopped or, if it is still active, only this file was cancelled.
             currentCoroutineContext().ensureActive()

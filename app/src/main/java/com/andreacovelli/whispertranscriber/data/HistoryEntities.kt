@@ -6,7 +6,6 @@ import androidx.room.ForeignKey
 import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import androidx.room.Relation
 import com.andreacovelli.whispertranscriber.transcription.JOB_STATUS_QUEUED
 
 // Lets the newest-first history pages and export walk the index instead of sorting the table.
@@ -104,13 +103,19 @@ data class SummaryAttempt(
     val isRunning: Boolean get() = error == null
 }
 
-/** A queued file with the transcript it produced and that transcript's summary attempt, if any. */
+/** Only the fields displayed on a queue card. The reader loads the full entry separately. */
+data class JobHistoryPreview(
+    val id: Int,
+    val text: String,
+    val language: String,
+    val model: String,
+    val summary: String,
+)
+
 data class JobWithResult(
     @Embedded val job: TranscriptionJob,
-    @Relation(parentColumn = "historyId", entityColumn = "id")
-    val history: TranscriptionHistory?,
-    @Relation(parentColumn = "historyId", entityColumn = "historyId")
-    val summaryAttempt: SummaryAttempt?,
+    @Embedded(prefix = "result_") val history: JobHistoryPreview?,
+    @Embedded(prefix = "attempt_") val summaryAttempt: SummaryAttempt?,
 )
 
 /** One transcribed part of a long recording, kept until the whole transcript is saved so a retry can reuse it. */

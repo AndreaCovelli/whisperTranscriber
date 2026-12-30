@@ -3,7 +3,6 @@ package com.andreacovelli.whispertranscriber
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.andreacovelli.whispertranscriber.background.BackgroundShareNotifier
 import com.andreacovelli.whispertranscriber.background.BackgroundShareResultKind
 import com.andreacovelli.whispertranscriber.background.StoredResultPublisher
 import com.andreacovelli.whispertranscriber.di.ApplicationScope
@@ -18,20 +17,12 @@ class BackgroundShareResultNotificationReceiver : BroadcastReceiver() {
     lateinit var storedResultPublisher: StoredResultPublisher
 
     @Inject
-    lateinit var backgroundShareNotifier: BackgroundShareNotifier
-
-    @Inject
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
 
     override fun onReceive(context: Context, intent: Intent) {
         val jobId = intent.getIntExtra(EXTRA_JOB_ID, -1)
         if (jobId == -1) return
-
-        if (intent.action == ACTION_DISMISS_RESULT_PAGE) {
-            backgroundShareNotifier.clearCache(jobId)
-            return
-        }
 
         if (intent.action != ACTION_PREVIOUS_RESULT_PAGE && intent.action != ACTION_NEXT_RESULT_PAGE) return
 
@@ -55,8 +46,6 @@ class BackgroundShareResultNotificationReceiver : BroadcastReceiver() {
             "com.andreacovelli.whispertranscriber.action.PREVIOUS_RESULT_PAGE"
         const val ACTION_NEXT_RESULT_PAGE =
             "com.andreacovelli.whispertranscriber.action.NEXT_RESULT_PAGE"
-        const val ACTION_DISMISS_RESULT_PAGE =
-            "com.andreacovelli.whispertranscriber.action.DISMISS_RESULT_PAGE"
         const val EXTRA_JOB_ID = "jobId"
         const val EXTRA_DISPLAY_NAME = "displayName"
         const val EXTRA_RESULT_KIND = "resultKind"

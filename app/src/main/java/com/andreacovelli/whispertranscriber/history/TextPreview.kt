@@ -28,7 +28,7 @@ internal fun buildTextPreview(text: String, matcher: HistorySearchMatcher? = nul
 private val WHITESPACE = Regex("""\s+""")
 private const val VISIBLE_FROM_START = 80
 private const val CONTEXT_BEFORE_MATCH = 40
-private const val PREVIEW_LENGTH = 400
+internal const val PREVIEW_LENGTH = 400
 
 /** What the history list shows of a saved item; the full texts stay in the database. */
 internal data class HistoryPreview(

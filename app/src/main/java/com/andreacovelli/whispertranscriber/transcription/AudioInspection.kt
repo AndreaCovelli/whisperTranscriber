@@ -85,24 +85,13 @@ private fun readPlatformDurationUs(file: File): Long {
     }
 }
 
-/** Returns the audio duration, or -1 when the file cannot be inspected or does not report one. */
-internal fun inspectDurationUsOrUnknown(file: File): Long = try {
-    inspectAudioFile(file).durationUs
+/** Gemini also accepts audio whose duration cannot be read locally. */
+internal fun inspectGeminiAudio(file: File): AudioInspection = try {
+    inspectAudioFile(file)
 } catch (_: IOException) {
-    -1L
+    AudioInspection(file.length(), -1L)
 } catch (_: IllegalArgumentException) {
-    -1L
-}
-
-internal fun validateMeasurableGeminiAudio(file: File) {
-    val inspection = try {
-        inspectAudioFile(file)
-    } catch (_: IOException) {
-        return
-    } catch (_: IllegalArgumentException) {
-        return
-    }
-    validateGeminiAudioDuration(inspection.durationUs)
+    AudioInspection(file.length(), -1L)
 }
 
 internal fun validateGeminiAudioDuration(durationUs: Long) {
