@@ -22,6 +22,10 @@ internal fun generateSteppedSine(sampleRate: Int, channelCount: Int, amplitudes:
     return buffer.array()
 }
 
+/**
+ * Writes [pcm16] in the given format. [packetDurationUs] stamps each packet with its start; without it, packets keep
+ * the encoder's timestamps, which are the start or the end of the packet depending on the device.
+ */
 internal fun writeEncodedAudio(
     file: File,
     pcm16: ByteArray,
@@ -29,9 +33,11 @@ internal fun writeEncodedAudio(
     muxerFormat: Int,
     sampleRate: Int,
     channelCount: Int,
+    packetDurationUs: Long? = null,
 ) {
     val muxer = MediaMuxer(file.absolutePath, muxerFormat)
     var trackIndex = -1
+    var packetIndex = 0
     val bufferInfo = MediaCodec.BufferInfo()
     try {
         encodeAudio(
@@ -44,7 +50,8 @@ internal fun writeEncodedAudio(
                 muxer.start()
             },
             onAccessUnit = { accessUnit, presentationTimeUs ->
-                bufferInfo.set(0, accessUnit.size, presentationTimeUs, 0)
+                val timeUs = packetDurationUs?.let { it * packetIndex++ } ?: presentationTimeUs
+                bufferInfo.set(0, accessUnit.size, timeUs, 0)
                 muxer.writeSampleData(trackIndex, ByteBuffer.wrap(accessUnit), bufferInfo)
             },
         )

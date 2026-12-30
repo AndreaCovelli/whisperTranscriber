@@ -117,8 +117,9 @@ class AudioChunkPreparationInstrumentedTest {
                 muxerFormat = MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG,
                 sampleRate = 48_000,
                 channelCount = 1,
+                packetDurationUs = 20_000,
             )
-            assertFalse("Android now writes valid timestamps", hasValidFirstAudioPage(source))
+            assertFalse(hasValidFirstAudioPage(source))
 
             prepared = preparer.prepare(
                 jobId = 7,

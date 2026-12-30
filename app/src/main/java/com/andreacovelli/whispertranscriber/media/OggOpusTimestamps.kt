@@ -12,8 +12,8 @@ import java.nio.channels.FileChannel
 
 /**
  * Corrects the timestamps of Ogg-Opus files written by Android, which MediaRecorder's recordings are. Android stamps
- * a page with the start of its last packet instead of the end. RFC 7845 makes such a file invalid, and Microsoft
- * rejects it.
+ * a page with the time that the Opus encoder gives its last packet. On some devices that is the start of the packet
+ * instead of the end, which RFC 7845 makes invalid and Microsoft rejects.
  */
 internal object OggOpusTimestamps {
     fun areInvalid(file: File): Boolean = RandomAccessFile(file, "r").use { ogg ->
