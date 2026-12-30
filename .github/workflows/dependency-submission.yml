@@ -22,6 +22,7 @@ jobs:
     name: Submit Gradle dependency graph
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    cache-mode: read
     permissions:
       contents: write
     steps:
