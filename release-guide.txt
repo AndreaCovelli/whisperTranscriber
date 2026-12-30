@@ -73,8 +73,9 @@
    check. It stops if CI failed or never ran on that commit; re-run the release once CI is
    green. It always repeats the dependency scan, since new advisories can appear at any time.
 
-   The release still builds a fresh signed APK, requires all four signing secrets,
-   and rejects unsigned or Android-debug-signed APKs.
+   A fresh unsigned APK is built while the release waits. A separate job then checks its
+   SHA-256 digest, signs it with the four signing secrets, rejects an Android debug
+   certificate, and publishes the release.
 
    git tag v1.0.0
    git push origin v1.0.0
